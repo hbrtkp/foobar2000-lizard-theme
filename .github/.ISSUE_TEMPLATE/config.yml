@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Guide (installation, settings, troubleshooting)
+    url: https://github.com/hbrtkp/foobar2000-lizard-theme#installation
+    about: The package contains a full guide in English and Polish - "Instrukcja - Guide.html".
