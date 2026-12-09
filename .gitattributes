@@ -1,0 +1,9 @@
+# The files are used on Windows exactly as they are: no line-ending conversion anywhere.
+* -text
+
+*.fcl   binary
+*.ttf   binary
+*.pdf   binary
+*.jpg   binary
+*.png   binary
+*.zip   binary
