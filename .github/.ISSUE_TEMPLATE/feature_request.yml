@@ -1,0 +1,16 @@
+name: Idea
+description: Suggest a feature or a change
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like lizard to do?
+      description: Describe it the way you would use it. A sketch or a screenshot is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What for?
+      description: What are you trying to do that is hard or impossible now?
