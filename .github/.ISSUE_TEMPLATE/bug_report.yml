@@ -1,0 +1,55 @@
+name: Bug report
+description: Something does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for the report. English or Polish, as you prefer.
+  - type: input
+    id: lizard
+    attributes:
+      label: lizard version
+      description: Gear > "About lizard"
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: foobar2000, Columns UI and JScript Panel 3 versions
+      description: Help > About, and Preferences > Components
+      placeholder: "foobar2000 2.26 x64, Columns UI 3.3.0, JScript Panel 3.8.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation
+      options:
+        - Standard
+        - Portable
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Text of the error window
+      description: If a panel turned red and an error window appeared, paste its whole text here (file and line number matter).
+      render: text
+  - type: textarea
+    id: shots
+    attributes:
+      label: Screenshots
+      description: Drag pictures here if they help.
+  - type: input
+    id: library
+    attributes:
+      label: Size of the library
+      description: Roughly how many tracks (it matters for anything about speed).
