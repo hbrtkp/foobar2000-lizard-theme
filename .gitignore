@@ -1,0 +1,9 @@
+# What lizard writes while it runs (never part of the package)
+**/lizard/data/
+**/lizard/backup/
+
+# Windows
+Thumbs.db
+desktop.ini
+*.bak
+*.tmp
