@@ -1,0 +1,90 @@
+lizard 1.0.0 - Columns UI playlist view settings
+=================================================
+The ready-made layout (lizard.fcl) sets all of this for you. Use this file only
+when you configure Columns UI by hand: Preferences > Display > Columns UI >
+Playlist view. Needs Columns UI 3.3 or newer ($set_format).
+
+-------------------------------------------------------------------------------
+COLUMNS  (Columns tab: display script, sort script, alignment, width)
+-------------------------------------------------------------------------------
+
+#   (right, width 48)
+$set_format(font-family: JetBrains Mono; font-size: 8.5)$if(%isplaying%,$rgb(63,185,80,63,185,80)▶,$rgb(125,133,144,125,133,144)$num(%tracknumber%,2))
+  sort script: $num(%discnumber%,2)$num(%tracknumber%,3)
+  style script: $if(%isplaying%,$set_style(frame-left,2,50b93f),)
+
+Title   (left, width 320)
+%title%
+
+Artist   (left, width 200)
+[%artist%]
+
+Genre   (left, width 120)
+$rgb(125,133,144,125,133,144)[$meta(genre,0)]
+  sort script: $meta(genre,0)
+
+Format   (left, width 84)
+$set_format(font-family: JetBrains Mono; font-size: 8.5)$if($strcmp(%__encoding%,lossless),$rgb(46,160,67,46,160,67),$rgb(187,128,9,187,128,9))$upper($ext(%path%))
+  sort script: $upper($ext(%path%))
+
+Rating   (left, width 86)
+$puts(r,0[%jsp3_rating%])$rgb(210,153,34,210,153,34)$repeat(★,$get(r))$rgb(170,178,188,170,178,188)$repeat(★,$sub(5,$get(r)))
+  sort script: 0[%jsp3_rating%]
+
+Plays   (right, width 56)
+$set_format(font-family: JetBrains Mono; font-size: 8.5)$rgb(125,133,144,125,133,144)[%jsp3_playcount%]$puts(lizardp,ok)
+  sort script: $num($if2(%jsp3_playcount%,0),6)$puts(a,ok)
+
+Time   (right, width 64)
+$set_format(font-family: JetBrains Mono; font-size: 8.5)$rgb(125,133,144,125,133,144)[%length%]
+  sort script: $num(%length_seconds%,7)
+
+-------------------------------------------------------------------------------
+GROUPS  (Grouping tab, in this order)
+-------------------------------------------------------------------------------
+
+$set_format(font-weight: 600)$if2($meta(genre,0),?)
+  show only on: ◆ Genres;◆ Gatunki
+
+$set_format(font-weight: 600)$directory_path(%path%)
+  show only on: ◆ Folders;◆ Foldery
+
+$puts(aa,$trim($meta(album artist)))$set_format(font-weight: 600)$if($get(aa),$get(aa) – ,)$if2(%album%,?)$set_format(font-weight: initial; font-size: 9)$rgb(125,133,144,125,133,144)   [$left(%date%,4)]$replace($crc32($directory_path(%path%)),0,​​​​,1,​​​‌,2,​​‌​,3,​​‌‌,4,​‌​​,5,​‌​‌,6,​‌‌​,7,​‌‌‌,8,‌​​​,9,‌​​‌)
+  hide on: ◆ Folders;◆ Foldery
+
+-------------------------------------------------------------------------------
+GLOBAL STYLE SCRIPT  (Globals tab > Style)
+-------------------------------------------------------------------------------
+
+// lizard: no line after group titles, shaded alternate rows, green tint on the playing track
+$set_style(group-line,false)
+$if(%_is_group%,
+$puts(back,%_back%)
+,
+$ifequal($mod($if2(%_display_index%,%list_index%),2),0,
+$puts(back,$offset_colour(%_back%,$calculate_blend_target(%_back%),6))
+,
+$puts(back,%_back%)
+)
+$if(%isplaying%,$puts(back,$offset_colour(%_back%,50b93f,22)))
+)
+$set_style(back,$get(back),%_selected_back%,%_selected_back_no_focus%)
+
+-------------------------------------------------------------------------------
+COLOURS  (Colours and fonts > Colours, scheme "Custom", element "Global")
+-------------------------------------------------------------------------------
+
+Dark mode    background #161b22  text #c9d1d9  selection #1f2f41  selected text #e6edf3
+             inactive selection #21262d  focus frame #238636
+Light mode   background #ffffff  text #1f2328  selection #e2edfb  selected text #1f2328
+             inactive selection #f3f5f8  focus frame #4ac26b
+
+-------------------------------------------------------------------------------
+FONTS  (Colours and fonts > Fonts)
+-------------------------------------------------------------------------------
+
+Common (list items)        Rubik 9.5 pt
+Common (labels)            Rubik 8.5 pt, weight 500
+Playlist view: Group titles  Rubik 10.5 pt, weight 500
+
+Other: vertical item padding 5, artwork off (width 64 when on), sticky group headers on.

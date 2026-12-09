@@ -1,0 +1,52 @@
+﻿lizard for foobar2000
+Copyright (c) 2026 Hubert Kapuściński. All rights reserved.
+
+Polski tekst poniżej.
+
+1. You may download, install and use lizard free of charge for personal,
+   non-commercial use on any number of your own computers.
+2. You may change the files for your own use.
+3. You may not publish, sell, rent, redistribute or share lizard or any
+   modified version of it, in whole or in part, without written permission
+   from the author.
+4. You may not remove or change the author and copyright notices.
+5. lizard is provided "as is", without warranty of any kind. The author is not
+   liable for any damage or data loss resulting from its use.
+
+Third-party parts keep their own licences:
+- the Rubik and JetBrainsMono fonts in the fonts folder of the package: SIL Open Font License 1.1 (see the
+  OFL.txt files in those folders);
+- the icons drawn by the theme come from Lucide (https://lucide.dev), ISC License (see
+  lizard\licenses\LUCIDE.txt);
+- foobar2000, Columns UI, JScript Panel 3 and the other components mentioned in
+  the documentation are separate products of their authors and are not
+  included in this package.
+
+Support the project: https://www.paypal.com/paypalme/hbrtkp
+                     https://buycoffee.to/hbrtkp
+
+-------------------------------------------------------------------------------
+
+lizard dla foobar2000
+Copyright (c) 2026 Hubert Kapuściński. Wszelkie prawa zastrzeżone.
+
+1. Możesz bezpłatnie pobrać, zainstalować i używać lizard do użytku
+   osobistego i niekomercyjnego na dowolnej liczbie własnych komputerów.
+2. Możesz zmieniać pliki na własny użytek.
+3. Bez pisemnej zgody autora nie możesz publikować, sprzedawać, wynajmować,
+   rozpowszechniać ani udostępniać lizard ani jego zmienionej wersji, w całości
+   ani w części.
+4. Nie możesz usuwać ani zmieniać informacji o autorze i prawach autorskich.
+5. lizard jest dostarczany „tak jak jest”, bez jakichkolwiek gwarancji. Autor
+   nie odpowiada za szkody ani utratę danych wynikające z jego używania.
+
+Elementy innych autorów zachowują własne licencje:
+- czcionki Rubik i JetBrainsMono w folderze czcionek paczki: SIL Open Font License 1.1 (zobacz pliki
+  OFL.txt w tych folderach);
+- ikony rysowane przez motyw pochodzą z Lucide (https://lucide.dev), licencja ISC (zobacz
+  lizard\licenses\LUCIDE.txt);
+- foobar2000, Columns UI, JScript Panel 3 i inne komponenty wymienione
+  w dokumentacji są osobnymi produktami ich autorów i nie są częścią tej paczki.
+
+Wesprzyj projekt: https://www.paypal.com/paypalme/hbrtkp
+                  https://buycoffee.to/hbrtkp
