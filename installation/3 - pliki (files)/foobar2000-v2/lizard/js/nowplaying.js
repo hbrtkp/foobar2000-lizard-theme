@@ -567,25 +567,107 @@ NP.playRow = function (i) {
     plman.ExecutePlaylistDefaultAction(L.pi, i);
 };
 
-NP.paintInfo = function (gr, x, y, w, bottom, info) {
-    var c = LZ.c, s = LZ.s;
-    var rows = [
-        [LZ.t('info.plays'), info.plays ? LZ.num(info.plays) : '-'],
-        [LZ.t('info.rating'), info.rating ? new Array(Math.min(5, info.rating) + 1).join('\u2605') : '-'],
-        [LZ.t('info.added'), info.added && info.added !== '?' ? info.added.substr(0, 10) : '-'],
-        [LZ.t('info.firstPlayed'), info.firstPlayed && info.firstPlayed !== '?' ? info.firstPlayed.substr(0, 10) : '-'],
-        [LZ.t('info.lastPlayed'), info.lastPlayed && info.lastPlayed !== '?' ? info.lastPlayed.substr(0, 16) : '-'],
-        [LZ.t('info.size'), info.size],
-        [LZ.t('info.length'), LZ.dur(info.length)],
-        [LZ.t('info.folder'), info.folder]
-    ];
-    var kw = Math.round(w * 0.38), rh = s(24);
-    for (var i = 0; i < rows.length && y < bottom; i++) {
-        LZ.text(gr, rows[i][0], LZ.F.small, c.muted, x, y, kw, rh, 0);
-        LZ.text(gr, rows[i][1], i === 8 ? LZ.F.small : LZ.F.mono, i === 2 ? c.yellow : c.strong, x + kw, y, w - kw, rh, 0);
-        if (i === 8) NP.hit.add('folder', x + kw, y, w - kw, rh, { tip: info.folder });
-        y += rh;
+// More about the playing track from its tags, for the Info tab. Every row tries the names a tag has in the
+// different kinds of files (an MP3 has PUBLISHER and MEDIA TYPE where a FLAC has LABEL and MEDIA; the
+// MusicBrainz tags of an MP3 are called "MUSICBRAINZ ALBUM STATUS" and the like).
+NP.EXT = {
+    label: ['label', 'publisher', 'organization'], catno: ['catalognumber', 'catalog'], barcode: ['barcode', 'upc', 'ean'],
+    country: ['releasecountry', 'musicbrainz album release country', 'country'], released: ['date'],
+    firstReleased: ['originaldate', 'original release date', 'originalyear'], status: ['releasestatus', 'musicbrainz album status'],
+    type: ['releasetype', 'musicbrainz album type', 'release type'], medium: ['media type', 'media'],
+    discNo: ['discnumber'], discTotal: ['totaldiscs'], discName: ['set subtitle', 'discsubtitle'], trackTotal: ['totaltracks'],
+    genres: ['genre'], composer: ['composer'], lyricist: ['lyricist', 'writer'], producer: ['producer'],
+    remixer: ['remixer', 'remixed by', 'mixartist'], djmix: ['djmixer'], conductor: ['conductor'], performer: ['performer'],
+    bpm: ['bpm'], key: ['key', 'initialkey', 'initial key'], isrc: ['isrc'], language: ['language'], comment: ['comment']
+};
+NP.extKey = '';
+NP.extData = null;
+NP.ext = function (info) {
+    var key = LZ.tf('%path%|%subsong%').EvalWithMetadb(info.handle);
+    if (key === NP.extKey && NP.extData) return NP.extData;
+    var out = {}, k, i, v;
+    for (k in NP.EXT) {
+        if (!NP.EXT.hasOwnProperty(k)) continue;
+        out[k] = '';
+        for (i = 0; i < NP.EXT[k].length && !out[k]; i++) {
+            v = LZ.trim(String(LZ.tf('[%' + NP.EXT[k][i] + '%]').EvalWithMetadb(info.handle)).replace(/\s+/g, ' '));
+            if (v && v !== '?') out[k] = v;
+        }
     }
+    NP.extKey = key;
+    NP.extData = out;
+    return out;
+};
+
+// The Info tab: listening, then what the tags say about the release and the track, then the file.
+// A row is shown only when there is something to show; the tab scrolls when it is longer than the panel.
+NP.infoScroll = 0;
+NP.infoMax = 0;
+NP.infoRows = function (info) {
+    var E = NP.ext(info), t = LZ.t;
+    var day = function (v, n) { return v && v !== '?' ? v.substr(0, n) : '-'; };
+    var cap = function (v) { return v ? v.charAt(0).toUpperCase() + v.slice(1) : ''; };
+    // the first release is told only when it is another date than this release's
+    var first = E.firstReleased && E.released.indexOf(E.firstReleased) !== 0 && (!E.released || E.firstReleased.indexOf(E.released) !== 0) ? E.firstReleased : '';
+    var disc = E.discNo && (parseInt(E.discTotal, 10) > 1 || E.discName) ? E.discNo + (E.discTotal ? '/' + E.discTotal : '') + (E.discName ? '  \u00B7  ' + E.discName : '') : '';
+    var no = parseInt(info.trackNo, 10) || 0, track = no ? no + (parseInt(E.trackTotal, 10) ? '/' + parseInt(E.trackTotal, 10) : '') : '';
+    var fmt = info.format || info.codec || '';
+    if (fmt === 'MP3') fmt = LZ.exactFormat({ format: 'MP3', kbps: info.bitrate, profile: info.profile });
+    else if (info.lossless && info.bits && info.samplerate) fmt += ' ' + info.bits + '/' + (Math.round(info.samplerate / 100) / 10) + ' kHz';
+    var other = info.albumArtist && info.albumArtist !== '?' && LZ.lower(info.albumArtist) !== LZ.lower(info.artist) ? info.albumArtist : '';
+    // [name, value, look]: 'm' numbers and codes (the fixed-width font), 'y' the same in yellow, '' words
+    var sections = [
+        [t('info.sec.listening'), [
+            [t('info.plays'), info.plays ? LZ.num(info.plays) : '-', 'm'],
+            [t('info.rating'), info.rating ? new Array(Math.min(5, info.rating) + 1).join('\u2605') : '-', 'm'],
+            [t('info.added'), day(info.added, 10), 'y'],
+            [t('info.firstPlayed'), day(info.firstPlayed, 10), 'm'],
+            [t('info.lastPlayed'), day(info.lastPlayed, 16), 'm']]],
+        [t('info.sec.release'), [
+            [t('info.label'), E.label, ''], [t('info.catno'), E.catno, 'm'], [t('info.barcode'), E.barcode, 'm'], [t('info.country'), E.country, ''],
+            [t('info.released'), E.released, 'm'], [t('info.firstReleased'), first, 'm'], [t('info.status'), cap(E.status), ''], [t('info.type'), cap(E.type.split(/\s*[;,]\s*/).join(', ')), ''],
+            [t('info.medium'), E.medium, ''], [t('info.disc'), disc, '']]],
+        [t('info.sec.track'), [
+            [t('info.trackNo'), track, 'm'], [t('info.albumArtist'), other, ''], [t('info.genres'), info.genres > 1 ? E.genres : '', ''],
+            [t('info.composer'), E.composer, ''], [t('info.lyricist'), E.lyricist, ''], [t('info.producer'), E.producer, ''], [t('info.remixer'), E.remixer, ''],
+            [t('info.djmix'), E.djmix, ''], [t('info.conductor'), E.conductor, ''], [t('info.performer'), E.performer, ''], [t('info.bpm'), E.bpm, 'm'],
+            [t('info.key'), E.key, 'm'], [t('info.isrc'), E.isrc, 'm'], [t('info.language'), E.language, ''], [t('info.comment'), E.comment, '']]],
+        [t('info.sec.file'), [
+            [t('info.format'), fmt, 'm'], [t('info.bitrate'), info.bitrate ? LZ.num(info.bitrate) + ' kbps' : '', 'm'],
+            [t('info.rgTrack'), info.rgTrack, 'm'], [t('info.rgAlbum'), info.rgAlbum, 'm'],
+            [t('info.size'), info.size, 'm'], [t('info.length'), LZ.dur(info.length), 'm'], [t('info.folder'), info.folder, '', true]]]
+    ];
+    for (var i = 0; i < sections.length; i++) sections[i][1] = sections[i][1].filter(function (r) { return !!r[1] && r[1] !== '?'; });
+    return sections.filter(function (sec) { return sec[1].length > 0; });
+};
+
+NP.paintInfo = function (gr, x, y, w, bottom, info) {
+    var c = LZ.c, s = LZ.s, sections = NP.infoRows(info);
+    var kw = Math.round(w * 0.38), rh = s(24), top = y, view = Math.max(0, bottom - y), yy = y - NP.infoScroll, n = 0;
+    for (var k = 0; k < sections.length; k++) {
+        if (k > 0) yy += s(8);
+        LZ.text(gr, sections[k][0].toUpperCase(), LZ.F.label, c.muted, x, yy, w, s(24), 0);
+        gr.DrawLine(x, yy + s(24) - 0.5, x + w, yy + s(24) - 0.5, 1, c.borderSoft);
+        yy += s(28);
+        for (var i = 0; i < sections[k][1].length; i++, n++, yy += rh) {
+            var r = sections[k][1][i];
+            if (yy + rh <= top || yy >= bottom) continue;
+            var font = r[2] ? LZ.F.mono : LZ.F.body;
+            LZ.text(gr, r[0], LZ.F.small, c.muted, x, yy, kw - s(6), rh, 0);
+            LZ.text(gr, r[1], font, r[2] === 'y' ? c.yellow : c.strong, x + kw, yy, w - kw, rh, 0);
+            // a value that is cut off is told in full by the tooltip (the folder always)
+            if (r[3] || LZ.width(r[1], font) > w - kw) {
+                NP.hit.add('inf' + n, x + kw, Math.max(yy, top), w - kw, Math.min(yy + rh, bottom) - Math.max(yy, top), { tip: r[1] });
+            }
+        }
+    }
+    var total = yy + NP.infoScroll - top + s(6);
+    NP.infoMax = Math.max(0, Math.ceil(total - view));
+    if (NP.infoScroll > NP.infoMax) {
+        NP.infoScroll = NP.infoMax;
+        window.Repaint();
+    }
+    LZ.scrollbar(gr, x + w + s(3), top, view, view, total, NP.infoScroll, false);
 };
 
 
@@ -1112,6 +1194,7 @@ function on_mouse_wheel(step) {
     else if (LZ.cfg.side === 'queue') NP.qOff = (NP.qOff || 0) - step * 2;
     else if (NP.side) NP.side.scroll -= step * LZ.s(46) * 2;
     else if (NP.tab === 'next' && NP.list.items) NP.list.scroll -= step * LZ.s(46) * 2;
+    else if (NP.tab === 'info' && NP.infoMax > 0) NP.infoScroll = LZ.clamp(NP.infoScroll - step * LZ.s(24) * 3, 0, NP.infoMax);
     else return;
     window.Repaint();
 }
@@ -1249,7 +1332,10 @@ function on_playlist_items_reordered(playlistIndex) {
 }
 
 function on_metadb_changed(handle_list) {
-    if (NP.info && handle_list.Find(NP.info.handle) >= 0) NP.refresh();
+    if (NP.info && handle_list.Find(NP.info.handle) >= 0) {
+        NP.extKey = '';         // the tags of the Info tab are read again
+        NP.refresh();
+    }
 }
 
 function on_output_device_changed() {

@@ -5,7 +5,7 @@
 // JScript Panel 3 supports ECMAScript 5 only - keep this file ES5.
 
 var LZ = {
-    VERSION: '1.0.0',
+    VERSION: '1.1.0',
     AUTHOR: 'Hubert Kapu\u015Bci\u0144ski',
     DONATE: { paypal: 'https://www.paypal.com/paypalme/hbrtkp', buycoffee: 'https://buycoffee.to/hbrtkp' },
     root: fb.ProfilePath + 'lizard\\',
@@ -160,7 +160,11 @@ LZ.DEFAULTS = {
     side: '',                    // what the panel on the right shows besides Now playing: queue | history | loved
     npCollapsed: false,          // the Now playing panel folded to a narrow strip
     npWidth: 380,
-    libSort: 'artist',           // order of the Albums view: artist | album | year | genre
+    libSort: 'artist',           // order of the Albums view: artist | cat | album | year, with "-" for descending
+    labelSort: 'artist',         // order of the albums of one record label: the same choice
+    // pictures of artists, logos of labels and missing covers from MusicBrainz / Wikimedia / the Cover Art Archive /
+    // Discogs (off until switched on; bg: false in the settings file keeps the fetching to the tiles on screen)
+    pics: { on: false, discogs: '' },
     shuffle: false,              // lizard's shuffle: the tracks of where you are, in a random order you can see
     shuffleFrom: '',             // playlist the current shuffle was made from
     shuffleScope: '',            // what the current mix was made of: lib, playlist, history, loved, queue
@@ -175,6 +179,7 @@ LZ.DEFAULTS = {
     lastfm: { user: '', apiKey: '', autoSync: true },
     listenbrainz: { user: '', autoSync: true },
     stats: { rescanDays: 7 },
+    startView: 'playing',        // what a new start of foobar2000 shows: 'playing' (Now playing) or 'last' (the view that was open) - Settings
     playsV: 0,                   // 1: the play counts of foo_playcount were taken over into lizard's own counter; 2: the dates too; 3: the ratings
     sleepAt: 0,                  // sleep timer: the moment playback stops (seconds since 1970; 0: off) ...
     sleepAlbum: false,           // ... or: at the end of the album that plays
@@ -222,6 +227,11 @@ if (LZ.cfg.navWidth === 240 || LZ.cfg.navWidth === 264) LZ.cfg.navWidth = 284;
 if (LZ.cfg.seekV !== 1) {
     LZ.cfg.waveform = false;
     LZ.cfg.seekV = 1;
+}
+// 1.1.0: Albums has the orders of a label's view; "year" of 1.0.0 meant the newest first
+if (LZ.cfg.sortV !== 1) {
+    if (LZ.cfg.libSort === 'year') LZ.cfg.libSort = 'year-';
+    LZ.cfg.sortV = 1;
 }
 
 // Is one of these settings among the ones that changed? (no list: everything may have)
@@ -468,6 +478,8 @@ LZ.I = {
     health: '\uE95E', cloud: '\uE753', check: '\uE73E', close: '\uE711', bell: '\uEA8F', collapse: '\uE76B', expand: '\uE76C',
     heartGift: '\uE006', tags: '\uE8EC\u200B', queue: '\uE8FD\u200B', minus: '\uE921', more: '\uE712', queueAdd: '\uE710\u200B',
     library: '\uE8F1', clock: '\uE823\u200B', user: '\uE77B\u200B', volumeLow: '\uE993',
+    headphones: '\uE7F6', globe: '\uE774', cd: '\uE958', hash: '\uE8EC\u200B\u200B', wave: '\uE9E9\u200B', release: '\uE93C\u200B',
+    vinyl: '\uE93C\u200B\u200B', tape: '\uE8D6\u200B', drive: '\uEDA2', stamp: '\uE8F1\u200B',
     sideClose: '\uE76C\u200B', sideOpen: '\uE76B\u200B', chevronLeft: '\uE76B\u200D'
 };
 
@@ -558,6 +570,15 @@ LZ.SVG = {
     'list-plus': '<path d="M11 12H3"/> <path d="M16 6H3"/> <path d="M16 18H3"/> <path d="M18 9v6"/> <path d="M21 12h-6"/>',
     'library': '<path d="m16 6 4 14"/> <path d="M12 6v14"/> <path d="M8 8v12"/> <path d="M4 4v16"/>',
     'clock': '<circle cx="12" cy="12" r="10"/> <polyline points="12 6 12 12 16 14"/>',
+    'headphones': '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+    'globe': '<circle cx="12" cy="12" r="10"/> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/> <path d="M2 12h20"/>',
+    'disc': '<circle cx="12" cy="12" r="10"/> <circle cx="12" cy="12" r="2"/>',
+    'stamp': '<path d="M5 22h14"/> <path d="M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77Z"/> <path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-3-3c-1.66 0-3 1-3 3s1 2 1 3.5V13"/>',
+    'hash': '<line x1="4" x2="20" y1="9" y2="9"/> <line x1="4" x2="20" y1="15" y2="15"/> <line x1="10" x2="8" y1="3" y2="21"/> <line x1="16" x2="14" y1="3" y2="21"/>',
+    'audio-waveform': '<path d="M2 13a2 2 0 0 0 2-2V7a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0V4a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0v-4a2 2 0 0 1 2-2"/>',
+    'disc-album': '<rect width="18" height="18" x="3" y="3" rx="2"/> <circle cx="12" cy="12" r="5"/> <path d="M12 12h.01"/>',
+    'cassette-tape': '<rect width="20" height="16" x="2" y="4" rx="2"/> <circle cx="8" cy="10" r="2"/> <path d="M8 12h8"/> <circle cx="16" cy="10" r="2"/> <path d="m6 20 .7-2.9A1.4 1.4 0 0 1 8.1 16h7.8a1.4 1.4 0 0 1 1.4 1l.7 3"/>',
+    'hard-drive': '<line x1="22" x2="2" y1="12" y2="12"/> <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/> <line x1="6" x2="6.01" y1="16" y2="16"/> <line x1="10" x2="10.01" y1="16" y2="16"/>',
     'user': '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/> <circle cx="12" cy="7" r="4"/>'
 };
 
@@ -573,7 +594,9 @@ LZ.ICONS = {};
         chevron: 'chevron-right', calendar: 'calendar', health: 'heart-pulse', cloud: 'cloud', check: 'check', close: 'x', bell: 'bell',
         collapse: 'panel-left-close', expand: 'panel-left-open', tags: 'tags', queue: 'list-ordered', minus: 'minus', more: 'ellipsis',
         queueAdd: 'list-plus', library: 'library', clock: 'clock', user: 'user', volumeLow: 'volume-1', flame: 'flame',
-        sideClose: 'panel-right-close', sideOpen: 'panel-right-open', chevronLeft: 'chevron-left' };
+        sideClose: 'panel-right-close', sideOpen: 'panel-right-open', chevronLeft: 'chevron-left',
+        headphones: 'headphones', globe: 'globe', cd: 'disc', hash: 'hash', wave: 'audio-waveform', release: 'disc-album', vinyl: 'disc-3',
+        tape: 'cassette-tape', drive: 'hard-drive', stamp: 'stamp' };
     for (var k in map) if (map.hasOwnProperty(k) && LZ.I[k]) LZ.ICONS[LZ.I[k]] = map[k];
     LZ.ICONS['\uE76C'] = 'chevron-right';
 })();
@@ -653,6 +676,16 @@ LZ.chip = function (gr, text, x, y, kind, font, pill) {
     var w = LZ.chipWidth(text, font), h = LZ.s(18);
     LZ.rrect(gr, x, y, w, h, pill ? h / 2 : LZ.s(5), col[1], col[2]);
     LZ.text(gr, text, font, col[0], x, y, w, h, 2);
+    return w;
+};
+
+// A chip with a small icon in front of the text. Returns its width; draws nothing when x is null (to measure).
+LZ.chipIcon = function (gr, glyph, text, x, y, kind) {
+    var s = LZ.s, col = LZ.chipColours(kind), font = LZ.F.monoS, h = s(20), w = Math.ceil(LZ.width(text, font)) + s(29);
+    if (x === null) return w;
+    LZ.rrect(gr, x, y - s(1), w, h, s(5), col[1], col[2]);
+    LZ.icon(gr, glyph, 8, col[0], x + s(5), y - s(1), s(14), h);
+    LZ.text(gr, text, font, col[0], x + s(22), y - s(1), w - s(26), h, 0);
     return w;
 };
 
@@ -1094,8 +1127,64 @@ LZ.Art = {
     noneNew: 0,
     budget: 24,    // how many pictures may still be read from disk before the window gets a breath
     kicked: 0,
+    probing: {},   // album -> who asked whether it has a cover (probe)
     album: function (handle) {
         return LZ.tf('$directory_path(%path%)|%album%').EvalWithMetadb(handle);
+    },
+    // A cover that was fetched from the internet for an album that has none (library.js, LIB.Pics) lies in
+    // data\covers, under a name made from the folder and the title of the album. It is shown wherever the
+    // album has no cover of its own; the music folders are not touched.
+    coverId: function (handle) {
+        return LZ.hash(LZ.lower(LZ.albumId(handle)));
+    },
+    coverFile: function (handle) {
+        var h = this.coverId(handle);
+        return LZ.dataDir + 'covers\\' + h.substr(0, 2) + '\\' + h + '.jpg';
+    },
+    fetched: function (handle, size) {
+        var file = this.coverFile(handle);
+        if (!utils.IsFile(file)) return null;
+        var img = utils.LoadImage(file), px = Math.max(50, Math.round(size * LZ.scale));
+        if (!img) return null;
+        // (a small tile does not need the whole picture; a JScript Panel that cannot make it smaller shows it whole)
+        if (img.Width > px * 1.5) {
+            try {
+                var small = img.Resize(px, Math.max(1, Math.round(img.Height * px / img.Width)));
+                if (small && small.Width) {
+                    img.Dispose();
+                    img = small;
+                }
+            } catch (e) {}
+        }
+        return img;
+    },
+    // Covers were fetched: what is known as "no picture" is looked at again.
+    forget: function () {
+        var keep = [], i;
+        this.none = null;
+        this.noneNew = 0;
+        for (i = 0; i < this.order.length; i++) {
+            if (this.map[this.order[i]] === null) delete this.map[this.order[i]];
+            else keep.push(this.order[i]);
+        }
+        this.order = keep;
+    },
+    // Does the album of this track have a cover (in the file or in the folder)? The answer comes to `then`.
+    // false: not asked - a picture of that album is being read right now.
+    probe: function (handle, then) {
+        var album = this.album(handle);
+        if (this.busy[album]) return false;
+        this.busy[album] = '?';
+        this.probing[album] = then;
+        handle.GetAlbumArtThumbAsync(window.ID, 0, 50);
+        return album;
+    },
+    // (the answer to a probe did not come: the album is free again)
+    unprobe: function (album) {
+        if (this.busy[album] !== '?') return;
+        delete this.busy[album];
+        delete this.probing[album];
+        this.turn(album);
     },
     noneSet: function () {
         if (!this.none) this.none = LZ.readJSON(this.dir + 'none.json', {});
@@ -1190,7 +1279,18 @@ LZ.Art = {
             return;
         }
         delete this.busy[album];
+        if (k === '?') {
+            // somebody only asked whether there is a cover
+            var then = this.probing[album], has = !!image;
+            delete this.probing[album];
+            if (image) image.Dispose();
+            this.turn(album);
+            if (then) then(has);
+            return false;           // (nothing to paint)
+        }
         delete this.pending[k];
+        // no cover of its own: one that was fetched for this album
+        if (!image) image = this.fetched(handle, parseInt(k.slice(k.lastIndexOf('|') + 1), 10) || 92);
         var f = this.keep[k];
         if (f) {
             delete this.keep[k];
@@ -1203,6 +1303,10 @@ LZ.Art = {
             }
         }
         this.store(k, image);
+        this.turn(album);
+    },
+    // the next request that waited for this album
+    turn: function (album) {
         for (var i = 0; i < this.waiting.length; i++) {
             var w = this.waiting[i];
             if (w.album === album) {
@@ -1213,6 +1317,13 @@ LZ.Art = {
         }
     }
 };
+// another panel fetched covers
+LZ.on('notify', function (name) {
+    if (name !== 'covers') return;
+    LZ.Art.forget();
+    LZ.emit('art');
+    window.Repaint();
+});
 
 // ---------------------------------------------------------------- layout presets (Columns UI)
 
@@ -1287,10 +1398,17 @@ LZ.setColumnsMode = function (wantDark) {
     if (cmd && fb.RunMainMenuCommand(cmd.FullPath)) return true;
     var file = LZ.root + 'columns-ui\\mode-' + (wantDark ? 'dark' : 'light') + '.fcl';
     if (!utils.IsFile(file)) return false;
+    // (the panels are rebuilt by this: it is not a new start of foobar2000)
+    LZ.writeJSON(LZ.dataDir + 'switch.json', { ts: utils.Now() });
     utils.Run(fb.FoobarPath + 'foobar2000.exe', '/columnsui:import-quiet "' + file + '"');
     return true;
 };
 
+// Is this a new start of foobar2000 - and not the panels being rebuilt because the layout or the mode was switched?
+LZ.freshStart = function () {
+    var sw = LZ.readJSON(LZ.dataDir + 'switch.json', null);
+    return !(sw && utils.Now() - sw.ts >= 0 && utils.Now() - sw.ts <= 10);
+};
 LZ.switchLayout = function (presetName) {
     LZ.menuKept = null;
     var cmd = LZ.findLayoutCommand(presetName);
@@ -1684,10 +1802,85 @@ LZ.hasLibraryLayout = function () {
     return !!LZ.findLayoutCommand(LZ.cfg.layoutLibrary);
 };
 
+// ---- Discs and media of a release
+
+// The folder of an album: a folder that only holds one disc of it ("CD01 - Live in Rosario",
+// "Disc 2", "LP1") gives way to the folder above, so the discs of a release are one album.
+LZ.DISC_DIR = /^(cd|disc|disk|dysk|p\u0142yta|plyta|dvd|lp|vinyl)[ _.#-]*(\d{1,2})(?!\d)[ _.:)\]-]*(.*)$/i;
+LZ.albumDir = function (dir) {
+    dir = String(dir);
+    var at = dir.lastIndexOf('\\');
+    return at > 0 && LZ.DISC_DIR.test(dir.slice(at + 1)) ? dir.slice(0, at) : dir;
+};
+// What the name of such a folder says: { no: 1, name: 'Live in Rosario' }, or null for any other folder.
+LZ.discFolder = function (dir) {
+    dir = String(dir);
+    var m = LZ.DISC_DIR.exec(dir.slice(dir.lastIndexOf('\\') + 1));
+    return m ? { no: parseInt(m[2], 10) || 0, name: LZ.trim(m[3].replace(/_/g, ' ').replace(/\s+/g, ' ')) } : null;
+};
+// One name for the album a track belongs to (the sleep timer asks whether the next track is of another album).
+LZ.albumId = function (handle) {
+    var p = LZ.tf('$directory_path(%path%)\t%album%').EvalWithMetadb(handle).split('\t');
+    return LZ.albumDir(p[0]) + '|' + (p[1] || '');
+};
+
+// The medium from the MEDIA / MEDIA TYPE tag: the formats MusicBrainz knows (musicbrainz.org/doc/Release/Format)
+// and the short words that are common in file names. [test, short name ('' = as it is written), icon]
+LZ.MEDIA = [
+    [/digital|download|^web|^file|^stream/i, 'WEB', 'globe'],
+    [/^(dvb|sat|cable|fm|dab|radio|tv)\b/i, '', 'globe'],
+    [/sacd/i, 'SACD', 'cd'],
+    [/dualdisc/i, 'DualDisc', 'cd'],
+    [/dvd.?audio/i, 'DVD-A', 'cd'],
+    [/hd.?dvd/i, 'HD-DVD', 'cd'],
+    [/dvd/i, 'DVD', 'cd'],
+    [/blu.?ray/i, 'Blu-ray', 'cd'],
+    [/laserdisc/i, 'LaserDisc', 'cd'],
+    [/minidisc|^md$/i, 'MD', 'cd'],
+    [/vinyldisc/i, 'VinylDisc', 'vinyl'],
+    [/^(7|10|12)" ?(vinyl|shellac|acetate|flexi)/i, '', 'vinyl'],
+    [/flexi/i, 'Flexi', 'vinyl'],
+    [/shellac/i, 'Shellac', 'vinyl'],
+    [/acetate|lathe/i, 'Acetate', 'vinyl'],
+    [/vinyl|^lp$|gramophone|phonograph|edison|path. disc/i, 'Vinyl', 'vinyl'],
+    [/cassette|^mc$|^tape$|elcaset/i, 'MC', 'tape'],
+    [/^dat$|^dcc$|reel|wire rec|8.?track|4.?track|cartridge|hipac|playtape|vhs|vhd|betamax/i, '', 'tape'],
+    [/usb|sd card|slotmusic|flash|floppy|zip disk|playbutton/i, '', 'drive'],
+    [/hdcd/i, 'HDCD', 'cd'],
+    [/shm.?cd/i, 'SHM-CD', 'cd'],
+    [/blu.?spec/i, 'Blu-spec CD', 'cd'],
+    [/hqcd/i, 'HQCD', 'cd'],
+    [/cd.?r$|cd.?r\b/i, 'CD-R', 'cd'],
+    [/svcd/i, 'SVCD', 'cd'],
+    [/vcd/i, 'VCD', 'cd'],
+    [/^cdv$/i, 'CDV', 'cd'],
+    [/cd\+g/i, 'CD+G', 'cd'],
+    [/cd|compact disc/i, 'CD', 'cd']
+];
+// { name: 'CD', icon: <character of LZ.I> }, or null when the tag is empty
+LZ.media = function (raw) {
+    raw = LZ.trim(String(raw || '').split(/[;,]/)[0]);
+    if (!raw || raw === '?') return null;
+    for (var i = 0; i < LZ.MEDIA.length; i++) {
+        if (LZ.MEDIA[i][0].test(raw)) return { name: LZ.MEDIA[i][1] || (raw.length > 14 ? raw.slice(0, 13) + '\u2026' : raw), icon: LZ.I[LZ.MEDIA[i][2]] };
+    }
+    return { name: raw.length > 14 ? raw.slice(0, 13) + '\u2026' : raw, icon: LZ.I.cd };
+};
+// "CD 1/4", "4 x CD", "WEB"; without a medium "Disc 1/4"; '' when there is nothing to say.
+// no: the disc that is meant (0: none), total: discs of the release, held: discs of it in the library
+LZ.discLabel = function (media, no, total, held) {
+    var word = media || LZ.t('lib.disc');
+    total = Math.max(total || 0, held || 0);
+    if (no > 0 && total > 1) return word + ' ' + no + '/' + Math.max(total, no);
+    if (no > 1) return word + ' ' + no;             // the tags do not say how many discs there are
+    if (held > 1) return held + ' \u00D7 ' + word;
+    return media || '';
+};
+
 LZ.showAlbumOf = function (handle, trackId, play) {
     if (!handle) return;
     var p = LZ.tf('$directory_path(%path%)\t%album%\t$if2($meta(album artist),%artist%)').EvalWithMetadb(handle).split('\t');
-    var key = p[0] + '\n' + LZ.lower(p[1]);
+    var key = LZ.albumDir(p[0]) + '\n' + LZ.lower(p[1]);
     LZ.cfg.lib = { view: 'album', artist: '', genre: '', type: '', typeName: '', album: key, albumName: p[1] || '', albumArtist: p[2] || '' };
     LZ.cfg.place = 'lib';
     LZ.writeJSON(LZ.LibAsk.path, { album: key, id: trackId || '', play: !!play, ts: utils.Now() });
@@ -1710,6 +1903,8 @@ LZ.VIEWS = {
     releases: { icon: 'copy' },   // library browser only
     artists: { icon: 'artist', query: 'ALL', sort: '%artist% | %date% | %album% | %discnumber% | %tracknumber%' },
     genres: { icon: 'tags', query: 'ALL', sort: '$meta(genre,0) | %album artist% | %date% | %album% | %discnumber% | %tracknumber%' },
+    // record labels: the LABEL tag, or PUBLISHER as MP3 files call it
+    labels: { icon: 'stamp', query: 'ALL', sort: '$if2($meta(label,0),$meta(publisher,0)) | %album artist% | %date% | %album% | %discnumber% | %tracknumber%' },
     folders: { icon: 'folder', query: 'ALL', sort: '%path%' },
     // "SORT BY" inside the query is not accepted when an autoplaylist is created from
     // a script, so newest-first is done with a sort pattern (see LZ.newestFirst).
@@ -1927,6 +2122,7 @@ LZ.settingsMenu = function (x, y) {
     pal.AppendTo(m, 0, LZ.t('settings.palette'));
     nt.AppendTo(m, 0, LZ.t('settings.notifications'));
     m.AppendMenuItem(LZ.cfg.navCollapsed ? 8 : 0, 61, LZ.t('settings.navCollapsed'));
+    m.AppendMenuItem(LZ.cfg.startView !== 'last' ? 8 : 0, 65, LZ.t('settings.startPlaying'));
     m.AppendMenuItem(LZ.cfg.hideBars ? 8 : 0, 62, LZ.t('settings.hideBars'));
     var frame = window.CreatePopupMenu();
     frame.AppendMenuItem(LZ.cfg.windowButtons ? 8 : 0, 74, LZ.t('frame.buttons'));
@@ -1937,6 +2133,10 @@ LZ.settingsMenu = function (x, y) {
     m.AppendMenuItem(LZ.cfg.visualiser ? 8 : 0, 60, LZ.t('settings.visualiser'));
     m.AppendMenuItem(LZ.cfg.waveform ? 8 : 0, 64, LZ.t('settings.waveform'));
     lfm.AppendTo(m, 0, 'Last.fm');
+    var pic = window.CreatePopupMenu(), picCfg = LZ.cfg.pics || { on: false, discogs: '' };
+    pic.AppendMenuItem(picCfg.on ? 8 : 0, 44, LZ.t('pics.on'));
+    pic.AppendMenuItem(0, 45, LZ.t('pics.discogs') + (picCfg.discogs ? '  \u2713' : ''));
+    pic.AppendTo(m, 0, LZ.t('pics.title'));
     lay.AppendTo(m, 0, LZ.t('settings.layouts'));
     // sleep timer (the player bar keeps it) and the backup
     var sl = window.CreatePopupMenu(), sleepOn = LZ.cfg.sleepAt > 0 || LZ.cfg.sleepAlbum, mins = [15, 30, 45, 60, 90, 120];
@@ -1983,6 +2183,13 @@ LZ.settingsMenu = function (x, y) {
         if (v === null) return;
         LZ.cfg.lastfm.apiKey = LZ.trim(v);
     } else if (id === 42) LZ.cfg.lastfm.autoSync = !LZ.cfg.lastfm.autoSync;
+    else if (id === 44) {
+        LZ.cfg.pics = { on: !picCfg.on, discogs: picCfg.discogs || '' };
+    } else if (id === 45) {
+        v = LZ.ask(LZ.t('pics.discogsPrompt'), 'Discogs', picCfg.discogs || '');
+        if (v === null) return;
+        LZ.cfg.pics = { on: !!picCfg.on, discogs: LZ.trim(v) };
+    }
     else if (id === 50) {
         v = LZ.ask(LZ.t('settings.layoutPrompt'), 'lizard', LZ.cfg.layoutMain);
         if (!v || !LZ.trim(v)) return;
@@ -1993,6 +2200,7 @@ LZ.settingsMenu = function (x, y) {
         LZ.cfg.layoutStats = LZ.trim(v);
     } else if (id === 60) LZ.cfg.visualiser = !LZ.cfg.visualiser;
     else if (id === 61) LZ.cfg.navCollapsed = !LZ.cfg.navCollapsed;
+    else if (id === 65) LZ.cfg.startView = LZ.cfg.startView === 'last' ? 'playing' : 'last';
     else if (id === 62) {
         LZ.cfg.hideBars = !LZ.cfg.hideBars;
         LZ.cfg.barsApplied = true;
@@ -3056,7 +3264,7 @@ function on_colours_changed() {
 }
 
 function on_get_album_art_done(handle, art_id, image) {
-    LZ.Art.done(handle, image);
+    if (LZ.Art.done(handle, image) === false) return;
     LZ.emit('art');
     window.Repaint();
 }

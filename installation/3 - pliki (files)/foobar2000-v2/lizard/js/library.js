@@ -56,8 +56,9 @@ LIB.typeOf = LZ.Release.typeOf;
 
 // What is read for every track when the library is gone through, and for the rows of an album.
 LIB.SCAN_FIELDS = ['$meta(album artist)', '%album%', '$left(%date%,4)', '$meta(genre,0)', '%length_seconds%', '$directory_path(%path%)',
-    LIB.typePattern(), '$if2(%artist%,?)'];
-LIB.SCAN = LIB.SCAN_FIELDS.join('\t') + ' #4';      // also the mark of the list kept on disk: change it and the list is made anew
+    LIB.typePattern(), '$if2(%artist%,?)', '%discnumber%', '$if2(%set subtitle%,%discsubtitle%)',
+    '$if2($meta(label,0),$meta(publisher,0))', '%catalognumber%'];
+LIB.SCAN = LIB.SCAN_FIELDS.join('\t') + ' #7';      // also the mark of the list kept on disk: change it and the list is made anew
 LIB.ROW_FIELDS = ['$if(%tracknumber%,$num(%tracknumber%,2),)', '$if2(%title%,%filename%)', '%artist%', '$upper($ext(%path%))', '%__encoding%', '%length%',
     '%path%|%subsong%', '$if2(%jsp3_playcount%,0)', '$if2(%jsp3_rating%,0)', '$meta(genre,0)', '%__bitspersample%', '%samplerate%', '%bitrate%',
     '$info(codec_profile)'];
@@ -122,8 +123,13 @@ LIB.saveIndex = function () {
     var lines = [LIB.INDEX_ID + '\t' + LIB.count + '\t' + LZ.hash(LIB.SORT + LIB.SCAN)];
     for (var i = 0; i < LIB.albums.length; i++) {
         var a = LIB.albums[i];
+        var discs = [];
+        for (var k = 0; a.discs && k < a.discs.length; k++) {
+            var d = a.discs[k];
+            discs.push([d.no, d.from, d.count, Math.round(d.secs), clean(d.name).replace(/[\u0001\u0002]/g, ' ')].join('\u0001'));
+        }
         lines.push([clean(a.key.split('\n')[0]), clean(a.album), clean(a.aa), clean(a.first), a.mixed ? 1 : 0, clean(a.year), clean(a.genre), a.type,
-            a.start, a.count, Math.round(a.secs)].join('\t'));
+            a.start, a.count, Math.round(a.secs), discs.join('\u0002'), clean(a.label || ''), clean(a.cat || '')].join('\t'));
     }
     utils.WriteTextFile(LIB.INDEX, lines.join('\n'));
 };
@@ -148,6 +154,17 @@ LIB.loadIndex = function (all) {
         if (f.length < 11) continue;
         var a = { key: f[0] + '\n' + LZ.lower(f[1]), dir: f[0], album: f[1], aa: f[2], first: f[3], firstLow: LZ.lower(f[3]), mixed: f[4] === '1',
             year: /^\d{4}$/.test(f[5]) ? f[5] : '', genre: f[6], type: f[7], start: parseInt(f[8], 10), count: parseInt(f[9], 10), secs: parseInt(f[10], 10) || 0 };
+        if (f[11]) {
+            var dl = f[11].split('\u0002');
+            a.discs = [];
+            for (var k = 0; k < dl.length; k++) {
+                var df = dl[k].split('\u0001');
+                a.discs.push({ no: parseInt(df[0], 10) || k + 1, from: parseInt(df[1], 10) || 0, count: parseInt(df[2], 10) || 0, secs: parseInt(df[3], 10) || 0, name: df[4] || '' });
+            }
+        }
+        a.label = f[12] || '';
+        a.cat = f[13] || '';
+        LIB.sealDiscs(a);
         total += a.count;
         albums.push(a);
     }
@@ -158,7 +175,7 @@ LIB.loadIndex = function (all) {
         if (b.start < 0 || b.start >= all.Count) return no('an album lies outside the library');
         var h = all.GetItem(b.start), dirNow = LZ.tf('$directory_path(%path%)').EvalWithMetadb(h), albumNow = LZ.tf('%album%').EvalWithMetadb(h);
         h.Dispose();
-        if (flat(dirNow) !== flat(b.dir) || LZ.lower(flat(albumNow)) !== LZ.lower(flat(b.album))) return no('the order of the library changed');
+        if (flat(LZ.albumDir(dirNow)) !== flat(b.dir) || LZ.lower(flat(albumNow)) !== LZ.lower(flat(b.album))) return no('the order of the library changed');
     }
     return albums;
 };
@@ -175,7 +192,9 @@ LIB.adopt = function (J) {
     LIB.all = J.all;
     LIB.albums = J.albums;
     LIB.count = J.count;
+    LIB.gen = (LIB.gen || 0) + 1;       // (what was worked out for the list of before does not hold any more)
     LIB.rows = {};
+    LIB.rel = {};
     LIB.rowOrder = [];
     LIB.sel = -1;
 };
@@ -232,12 +251,23 @@ LIB.source = function () {
     return all;
 };
 
+// foobar2000 brings its sorted list of the library up to date in its own time - also some time after it said
+// that the library changed, when the library has already been read again here (and an album that was just
+// copied is then known with some of its tracks only). So the list itself is watched too: when it holds
+// another number of tracks than was read, the library is read again.
+LIB.sourceMoved = function (playlistIndex) {
+    if (!LZ.cfg.libSourceGuid || plman.GetGUID(playlistIndex) !== LZ.cfg.libSourceGuid) return;
+    var have = LIB.job ? LIB.job.count : LIB.count;
+    if (!have || plman.GetPlaylistItemCount(playlistIndex) !== have) LIB.later();
+};
+
 function on_playlist_items_added(playlistIndex) {
-    if (LZ.cfg.libSourceGuid && plman.GetGUID(playlistIndex) === LZ.cfg.libSourceGuid && !LIB.count) LIB.later();
+    LIB.sourceMoved(playlistIndex);
     LIB.plChanged(playlistIndex);
 }
 
 function on_playlist_items_removed(playlistIndex) {
+    LIB.sourceMoved(playlistIndex);
     LIB.plChanged(playlistIndex);
 }
 
@@ -288,16 +318,31 @@ LIB.step = function () {
         var last = J.albums.length ? J.albums[J.albums.length - 1] : null;
         for (var i = 0; i < rows.length; i++) {
             // folder + album title: the tracks are in this order, so an album is one run
-            var r = rows[i], key = r[5] + '\n' + LZ.lower(r[1]), who = LZ.trim(r[7]) || '?';
+            // (a folder of one disc counts as the folder above it, so the discs of a release are one album)
+            var r = rows[i], adir = LZ.albumDir(r[5]), key = adir + '\n' + LZ.lower(r[1]), who = LZ.trim(r[7]) || '?';
             r[0] = LZ.trim(r[0]);       // an ALBUM ARTIST tag of blanks is no album artist
             if (!last || last.key !== key) {
                 last = { key: key, aa: r[0], first: who, firstLow: LZ.lower(who), mixed: false, album: r[1], year: /^\d{4}$/.test(r[2]) ? r[2] : '', genre: r[3],
-                    type: LIB.typeOf(r[6] || ''), start: J.pos + i, count: 0, secs: 0 };
+                    type: LIB.typeOf(r[6] || ''), start: J.pos + i, count: 0, secs: 0, discs: [], dk: null, label: '', cat: '' };
+                if (J.albums.length) LIB.sealDiscs(J.albums[J.albums.length - 1]);
                 J.albums.push(last);
             } else if (!last.mixed && LZ.lower(who) !== last.firstLow) {
                 last.mixed = true;
             }
             if (!last.aa && r[0]) last.aa = r[0];
+            if (!last.label && r[10] && r[10] !== '?') last.label = LZ.trim(r[10]);
+            if (!last.cat && r[11] && r[11] !== '?') last.cat = LZ.trim(r[11]);
+            // the discs of the album: a new one begins where the disc number or the folder changes
+            var dno = parseInt(r[8], 10) || 0, dk = dno + '|' + r[5];
+            if (last.dk !== dk) {
+                var fold = r[5] !== adir ? LZ.discFolder(r[5]) : null, dsub = r[9] && r[9] !== '?' ? LZ.trim(r[9]) : '';
+                last.dk = dk;
+                last.discs.push({ no: dno || (fold ? fold.no : 0) || last.discs.length + 1, name: dsub || (fold ? fold.name : ''), from: last.count, count: 0, secs: 0,
+                    dir: r[5], tagged: dno > 0, fno: fold ? fold.no : 0 });
+            }
+            var disc = last.discs[last.discs.length - 1];
+            disc.count++;
+            disc.secs += parseFloat(r[4]) || 0;
             last.count++;
             last.secs += parseFloat(r[4]) || 0;
         }
@@ -310,6 +355,7 @@ LIB.step = function () {
     } else {
         J.rest.Dispose();
         J.rest = null;
+        if (J.albums.length) LIB.sealDiscs(J.albums[J.albums.length - 1]);
         LIB.arrange(J.albums);
         LIB.adopt(J);
         LIB.job = null;
@@ -324,11 +370,12 @@ LIB.step = function () {
     window.Repaint();
 };
 
-// Artists and genres with the albums that belong to them.
+// Artists, genres and record labels with the albums that belong to them.
 LIB.index = function () {
-    var byArtist = {}, byGenre = {}, i;
+    var byArtist = {}, byGenre = {}, byLabel = {}, i;
     LIB.artists = [];
     LIB.genres = [];
+    LIB.labels = [];
     LIB.artistByKey = byArtist;
     LIB.moreKept = null;
     for (i = 0; i < LIB.albums.length; i++) {
@@ -339,6 +386,13 @@ LIB.index = function () {
         if (!byGenre[gk]) LIB.genres.push(byGenre[gk] = { name: g, key: gk, albums: [], tracks: 0 });
         byGenre[gk].albums.push(i);
         byGenre[gk].tracks += a.count;
+        // an album without the tag belongs to no label
+        if (a.label) {
+            var lk = LZ.lower(a.label);
+            if (!byLabel[lk]) LIB.labels.push(byLabel[lk] = { name: a.label, key: lk, albums: [], tracks: 0 });
+            byLabel[lk].albums.push(i);
+            byLabel[lk].tracks += a.count;
+        }
     }
     LIB.byKey = {};
     LIB.byStart = [];
@@ -353,6 +407,8 @@ LIB.index = function () {
     var byName = function (x, y) { return x.key < y.key ? -1 : (x.key > y.key ? 1 : 0); };
     LIB.artists.sort(byName);
     LIB.genres.sort(byName);
+    LIB.labels.sort(byName);
+    LIB.dropLogos();         // the pictures of artists and labels are looked for again
     // release types, in the fixed order, with how many releases and how long
     var byType = {};
     LIB.types = [];
@@ -367,8 +423,13 @@ LIB.index = function () {
     LIB.types.sort(function (x, y) { return y.albums.length - x.albums.length; });
     // fresh numbers for the badges in the sidebar
     var was = LZ.readJSON(LZ.dataDir + 'libcounts.json', null);
-    if (!was || was.tracks !== LIB.count || was.albums !== LIB.albums.length || was.artists !== LIB.artists.length || was.genreCount !== LIB.genres.length) {
-        LZ.writeJSON(LZ.dataDir + 'libcounts.json', { ts: utils.Now(), tracks: LIB.count, albums: LIB.albums.length, artists: LIB.artists.length, genreCount: LIB.genres.length });
+    // (release types count when they have albums - those are the tiles of the Releases view)
+    var typeCount = 0;
+    for (i = 0; i < LIB.types.length; i++) if (LIB.types[i].albums.length) typeCount++;
+    if (!was || was.tracks !== LIB.count || was.albums !== LIB.albums.length || was.artists !== LIB.artists.length || was.genreCount !== LIB.genres.length ||
+            was.labels !== LIB.labels.length || was.types !== typeCount) {
+        LZ.writeJSON(LZ.dataDir + 'libcounts.json', { ts: utils.Now(), tracks: LIB.count, albums: LIB.albums.length, artists: LIB.artists.length, genreCount: LIB.genres.length,
+            labels: LIB.labels.length, types: typeCount });
         LZ.notify('library');
     }
 };
@@ -433,7 +494,7 @@ LIB.handles = function (ai, only) {
 
 LIB.state = function () {
     var v = LZ.cfg.lib || {};
-    return { view: v.view || 'albums', artist: v.artist || '', genre: v.genre || '', type: v.type || '', album: v.album || '', playlist: v.playlist || '' };
+    return { view: v.view || 'albums', artist: v.artist || '', genre: v.genre || '', type: v.type || '', album: v.album || '', playlist: v.playlist || '', label: v.label || '' };
 };
 
 LIB.kind = function (a) {
@@ -443,6 +504,62 @@ LIB.kind = function (a) {
 // text is expected in lower case already for albums (a.find); names are lowered here
 LIB.match = function (text) {
     return !LIB.filter || text.toLowerCase().indexOf(LIB.filter) >= 0;
+};
+
+// After the tracks of an album were counted: an album of one disc keeps no list of discs. Several discs get
+// a heading each (also when they lie in one folder and differ only by the disc number of the tags); the names
+// of the discs are shown when they differ ("Live in Rosario", "Live in Cordoba").
+LIB.sealDiscs = function (a) {
+    var d = a.discs, i;
+    delete a.dk;
+    a.heads = false;
+    a.named = false;
+    // fresh from the scan: a folder in which only some tracks have a disc number is one disc (the tags are
+    // incomplete; the tracks without a number would stand under a heading of their own, "Disc 2", for no reason)
+    if (d && d.length && d[0].dir !== undefined) {
+        var loose = {}, out = [];
+        for (i = 0; i < d.length; i++) if (!d[i].tagged) loose[d[i].dir] = true;
+        for (i = 0; i < d.length; i++) {
+            var prev = out[out.length - 1], x = d[i];
+            if (prev && prev.dir === x.dir && loose[x.dir]) {
+                prev.count += x.count;
+                prev.secs += x.secs;
+                if (!prev.name) prev.name = x.name;
+            } else {
+                if (loose[x.dir]) x.no = x.fno || out.length + 1;
+                out.push(x);
+            }
+        }
+        for (i = 0; i < out.length; i++) {
+            delete out[i].dir;
+            delete out[i].tagged;
+            delete out[i].fno;
+        }
+        d = a.discs = out;
+    }
+    if (!d || d.length < 2) {
+        a.discs = null;
+        return;
+    }
+    a.heads = true;
+    for (i = 1; i < d.length; i++) if (LZ.lower(d[i].name) !== LZ.lower(d[0].name)) a.named = true;
+};
+// Which disc (index in a.discs) the track at place i of the album is on.
+LIB.discOf = function (a, i) {
+    for (var k = a.discs.length - 1; k > 0; k--) if (i >= a.discs[k].from) return k;
+    return 0;
+};
+// Medium, catalogue number and number of discs of an album, from the tags of its first track.
+LIB.rel = {};
+LIB.release = function (a) {
+    var r = LIB.rel[a.key];
+    if (r) return r;
+    var h = LIB.item(a, 0), f = LZ.tf('$if2(%media type%,%media%)\t%catalognumber%\t%totaldiscs%\t%discnumber%').EvalWithMetadb(h).split('\t');
+    h.Dispose();
+    var m = LZ.media(f[0]);
+    r = { media: m ? m.name : '', icon: m ? m.icon : LZ.I.cd, cat: f[1] && f[1] !== '?' ? LZ.trim(f[1]) : '', total: parseInt(f[2], 10) || 0, no: parseInt(f[3], 10) || 0 };
+    LIB.rel[a.key] = r;
+    return r;
 };
 
 LIB.cardH = function (a, rows) {
@@ -464,25 +581,31 @@ LIB.build = function () {
         LZ.saveCfg();
         st = LIB.state();
     }
-    var key = st.view + '|' + st.artist + '|' + st.genre + '|' + st.type + '|' + st.album + '|' + st.playlist;
+    var key = st.view + '|' + st.artist + '|' + st.genre + '|' + st.type + '|' + st.album + '|' + st.playlist + '|' + st.label;
     if (key !== LIB.stateKey) {
         // another list: remember where this one was and go to where the new one was left
-        LIB.remember[LIB.stateKey] = LIB.scroll;
+        if (LIB.stateKey) LIB.place(LIB.stateKey, LIB.scroll);
         LIB.scroll = LIB.remember[key] || 0;
+        // (the list may still be loading: it is brought to that place as soon as it is long enough)
+        LIB.wish = LIB.scroll;
         LIB.stateKey = key;
         LIB.filter = '';
+        LIB.placesLater();
+        // "Now playing" opens with the playing track in view
+        if (st.view === 'playing') LIB.followAsk = true;
     }
     // only: the tracks of the album to show (History and Loved show the ones that count); folder: name the card by its folder
     var card = function (ai, only, folder) {
         if (!LIB.albums[ai]) return;
-        var h = LIB.cardH(LIB.albums[ai], only ? only.length : undefined);
-        items.push({ type: 'card', ai: ai, y: y, h: h, only: only || null, folder: !!folder });
+        var ca = LIB.albums[ai], heads = !only && ca.heads;
+        var h = LIB.cardH(ca, only ? only.length : (heads ? ca.count + ca.discs.length : undefined));
+        items.push({ type: 'card', ai: ai, y: y, h: h, only: only || null, folder: !!folder, heads: heads });
         y += h + s(10);
     };
     // tiles: artists are round portraits, release types are wide rows, genres small cards
     var tiles = function (src, type) {
         var avail = LIB.w - s(34), cols, th, gap, most = 1, sum = 0, n = 0;
-        if (type === 'artist') {
+        if (type === 'artist' || type === 'imprint') {
             cols = Math.max(2, Math.floor(avail / s(158)));
             th = s(190);
             gap = 0;
@@ -511,7 +634,7 @@ LIB.build = function () {
         // one album as a page: the playing one ("Now playing") or one that was opened
         var pi = LIB.pageAlbum(st);
         if (pi !== -1) {
-            var mf = LIB.moreFrom(pi), more = mf.list, rowsH = LIB.albums[pi].count * s(34), room = LIB.h - s(70);
+            var pa = LIB.albums[pi], mf = LIB.moreFrom(pi), more = mf.list, rowsH = (pa.count + (pa.heads ? pa.discs.length : 0)) * s(34), room = LIB.h - s(70);
             // other albums of the artist sit at the bottom edge; on a low window they give way to the tracks
             var moreH = more.length && room >= s(248) + s(36) + s(34) * 4 + s(240) ? s(240) : 0;
             items.push({ type: 'page', ai: pi, more: more, moreTotal: mf.total, moreH: moreH, y: 0, h: s(248) + s(36) + rowsH + s(10) + moreH });
@@ -521,6 +644,16 @@ LIB.build = function () {
         tiles(LIB.artists, 'artist');
     } else if (st.view === 'genres' && !st.genre) {
         tiles(LIB.genres, 'genre');
+    } else if (st.view === 'labels' && !st.label) {
+        tiles(LIB.labels, 'imprint');
+    } else if (st.view === 'labels') {
+        // the albums of one record label
+        var lk = LZ.lower(st.label);
+        for (i = 0; i < LIB.labels.length; i++) {
+            if (LIB.labels[i].key !== lk) continue;
+            list = LIB.sortAlbums(LIB.labels[i].albums, LZ.cfg.labelSort);
+            for (var lq = 0; lq < list.length; lq++) if (LIB.albums[list[lq]] && LIB.match(LIB.albums[list[lq]].find)) card(list[lq]);
+        }
     } else if (st.view === 'releases' && !st.type) {
         tiles(LIB.types, 'type');
     } else if (st.view === 'releases') {
@@ -618,12 +751,12 @@ LIB.build = function () {
     LIB.total = y;
 };
 
-LIB.open = function (view, artist, genre, type, album) {
+LIB.open = function (view, artist, genre, type, album, label) {
     var typeName = '';
     for (var i = 0; i < LIB.TYPES.length; i++) if (LIB.TYPES[i][0] === type) typeName = LIB.TYPES[i][1];
     var page = album && LIB.byKey && LIB.byKey.hasOwnProperty(album) ? LIB.albums[LIB.byKey[album]] : null;
     LZ.cfg.lib = { view: view, artist: artist || '', genre: genre || '', type: type || '', typeName: typeName, album: album || '',
-        albumName: page ? page.album : '', albumArtist: page ? page.artist : '' };
+        albumName: page ? page.album : '', albumArtist: page ? page.artist : '', label: label || '' };
     LZ.cfg.place = 'lib';
     LZ.saveCfg();
     LIB.build();
@@ -638,29 +771,65 @@ LIB.back = function () {
         window.Repaint();
     } else if (st.view === 'album' || st.view === 'playing' || st.view === 'plist') {
         LIB.open('albums');
-    } else if (st.artist || st.genre || st.type) {
+    } else if (st.artist || st.genre || st.type || st.label) {
         LIB.open(st.view);
     }
 };
 
 // ---------------------------------------------------------------- playing
 
-// The Albums view can be put in order by artist (the order the albums are kept in),
-// album title, year (newest first) or genre. Each order is worked out once.
-LIB.SORTS = ['artist', 'album', 'year'];
+// The Albums view and the albums of one record label can be put in order by artist (the order
+// the albums are kept in), catalogue number, album title or year; "-" at the end means descending.
+LIB.LABEL_SORTS = ['artist', 'artist-', 'cat', 'cat-', 'album', 'album-', 'year', 'year-'];
+// Where the choice of the Sort button is kept for the view that is open (one for Albums, one for labels).
+LIB.sortFor = function () {
+    var st = LIB.state();
+    return { list: LIB.LABEL_SORTS, cfg: st.view === 'labels' && st.label ? 'labelSort' : 'libSort', pre: 'lib.lsort.', w: 250 };
+};
+// "BED9" before "BED10": runs of digits are compared as numbers.
+LIB.natural = function (a, b) {
+    var ra = a.match(/\d+|\D+/g) || [], rb = b.match(/\d+|\D+/g) || [];
+    for (var i = 0; i < ra.length && i < rb.length; i++) {
+        var x = ra[i], y = rb[i];
+        if (/^\d/.test(x) && /^\d/.test(y)) {
+            if (+x !== +y) return +x - +y;
+            if (x.length !== y.length) return x.length - y.length;
+        } else if (x !== y) return x < y ? -1 : 1;
+    }
+    return ra.length - rb.length;
+};
+// Albums (indexes) in an order of LIB.LABEL_SORTS. An album without the value asked for (no catalogue
+// number, no year) comes last in both directions; equal ones keep the order by artist and year.
+LIB.sortAlbums = function (list, sort) {
+    if (LIB.LABEL_SORTS.indexOf(sort) < 0) sort = 'artist';
+    var desc = /-$/.test(sort), by = sort.replace(/-$/, ''), out = list.slice(), place = {}, keys = {}, i;
+    // (the value each album is put in order by is worked out once: the whole library may be the list)
+    for (i = 0; i < list.length; i++) {
+        var a = LIB.albums[list[i]];
+        place[list[i]] = i;
+        keys[list[i]] = by === 'cat' ? LZ.lower(a.cat || '') : (by === 'album' ? a.albumLow || '' : (by === 'year' ? (/^\d{4}$/.test(a.year) ? a.year : '') : a.artistLow || ''));
+    }
+    out.sort(function (p, q) {
+        var x = keys[p], y = keys[q], d;
+        if (!x !== !y) return x ? -1 : 1;
+        d = x === y ? 0 : (by === 'cat' ? LIB.natural(x, y) : (x < y ? -1 : 1));
+        if (d) return desc ? -d : d;
+        return place[p] - place[q];
+    });
+    return out;
+};
 LIB.orders = {};
 LIB.order = function (sort) {
-    if (sort !== 'folder' && LIB.SORTS.indexOf(sort) < 0) sort = 'artist';
+    if (sort !== 'folder' && LIB.LABEL_SORTS.indexOf(sort) < 0) sort = 'artist';
     if (LIB.orders[sort]) return LIB.orders[sort];
     var n = LIB.albums.length, out = [], i, keys = [];
     for (i = 0; i < n; i++) out.push(i);
-    if (sort !== 'artist') {
-        for (i = 0; i < n; i++) {
-            var a = LIB.albums[i];
-            keys.push(sort === 'album' ? a.albumLow : (sort === 'folder' ? LZ.lower(a.key) : String(9999 - (parseInt(a.year, 10) || 0))));
-        }
+    if (sort === 'folder') {
+        for (i = 0; i < n; i++) keys.push(LZ.lower(LIB.albums[i].key));
         // ties keep the artist order
         out.sort(function (x, y) { return keys[x] < keys[y] ? -1 : (keys[x] > keys[y] ? 1 : x - y); });
+    } else if (sort !== 'artist') {
+        out = LIB.sortAlbums(out, sort);
     }
     LIB.orders[sort] = out;
     return out;
@@ -695,7 +864,7 @@ LIB.plLoad = function (guid) {
     var items = plman.GetPlaylistItems(idx), raw = items.Count ? LIB.evalRows(items, LIB.PL_FIELDS) : [], rows = [], groups = [], last = null, secs = 0, mask = 0, i;
     var various = LZ.t('lib.various');
     for (i = 0; i < raw.length; i++) {
-        var r = raw[i], key = r[1] + '\n' + LZ.lower(r[2]), len = parseFloat(r[8]) || 0;
+        var r = raw[i], key = LZ.albumDir(r[1]) + '\n' + LZ.lower(r[2]), len = parseFloat(r[8]) || 0;
         rows.push({ id: r[0], title: r[5], artist: r[4], no: r[6], length: r[7], secs: len, codec: r[9], lossless: r[10] === 'lossless', genre: r[12] || '', find: LZ.lower(r[5] + ' ' + r[4]) });
         if (!last || last.key !== key) groups.push(last = { key: key, from: i, count: 0, album: r[2] === '?' ? '' : r[2], aa: r[3], first: r[4], mixed: false, year: /^\d{4}$/.test(r[11]) ? r[11] : '', secs: 0 });
         else if (LZ.lower(r[4]) !== LZ.lower(last.first)) last.mixed = true;
@@ -1630,8 +1799,9 @@ LIB.specStale = function () {
 LIB.sortOpen = false;
 LIB.setSort = function (sort) {
     LIB.sortOpen = false;
-    if (sort && sort !== LZ.cfg.libSort) {
-        LZ.cfg.libSort = sort;
+    var S = LIB.sortFor();
+    if (sort && sort !== LZ.cfg[S.cfg]) {
+        LZ.cfg[S.cfg] = sort;
         LZ.saveCfg();
         LIB.scroll = 0;
         LIB.build();
@@ -1640,19 +1810,20 @@ LIB.setSort = function (sort) {
 };
 
 LIB.paintSortList = function (gr, right, top) {
-    var c = LZ.c, s = LZ.s, rh = s(34), w = s(210), h = LIB.SORTS.length * rh + s(12), x = right - w, cur = LIB.SORTS.indexOf(LZ.cfg.libSort);
+    var S = LIB.sortFor(), SORTS = S.list;
+    var c = LZ.c, s = LZ.s, rh = s(34), w = s(S.w), h = SORTS.length * rh + s(12), x = right - w, cur = SORTS.indexOf(LZ.cfg[S.cfg]);
     if (cur < 0) cur = 0;
     // anything outside the list closes it
     LIB.hit.add('sortclose', 0, 0, LIB.w, LIB.h, { click: function () { LIB.setSort(''); } });
     LZ.rrect(gr, x + s(2), top + s(3), w, h, s(10), LZ.mix(c.bg, LZ.hex('#000000'), 0.10), null);     // a soft shadow
     LZ.rrect(gr, x, top, w, h, s(10), c.panel, c.border);
-    for (var i = 0; i < LIB.SORTS.length; i++) {
+    for (var i = 0; i < SORTS.length; i++) {
         var ry = top + s(6) + i * rh, id = 'sort' + i, hov = LIB.hit.hover === id, on = i === cur;
         if (on) LZ.rrect(gr, x + s(6), ry + 1, w - s(12), rh - 2, s(7), c.greenBg, c.greenBd);
         else if (hov) LZ.rrect(gr, x + s(6), ry + 1, w - s(12), rh - 2, s(7), c.hover, null);
         if (on) LZ.icon(gr, LZ.I.check, 9, c.green, x + s(12), ry, s(22), rh);
-        LZ.text(gr, LZ.t('lib.sort.' + LIB.SORTS[i]), LZ.F.nav, on ? c.greenTx : c.strong, x + s(40), ry, w - s(52), rh, 0);
-        LIB.hit.add(id, x + s(6), ry, w - s(12), rh, { click: (function (k) { return function () { LIB.setSort(k); }; })(LIB.SORTS[i]) });
+        LZ.text(gr, LZ.t(S.pre + SORTS[i]), LZ.F.nav, on ? c.greenTx : c.strong, x + s(40), ry, w - s(52), rh, 0);
+        LIB.hit.add(id, x + s(6), ry, w - s(12), rh, { click: (function (k) { return function () { LIB.setSort(k); }; })(SORTS[i]) });
     }
 };
 
@@ -1662,11 +1833,25 @@ LIB.pageAlbum = function (st) {
     var key = st.album;
     if (st.view === 'playing') {
         if (!fb.IsPlaying) return -1;
-        key = LZ.tf('$directory_path(%path%)').Eval() + '\n' + LZ.lower(LZ.tf('%album%').Eval());
+        key = LZ.albumDir(LZ.tf('$directory_path(%path%)').Eval()) + '\n' + LZ.lower(LZ.tf('%album%').Eval());
         // a track that is not in the library has a page all the same: put together from the playlist it plays from
-        if (!LIB.byKey.hasOwnProperty(key)) return LIB.guestFor(key);
+        if (!LIB.byKey.hasOwnProperty(key)) return LIB.guestFor(key, -1);
+        // the album is in the library but the playing track is not among its tracks: the library was read
+        // before all files of the folder were there. Until it has been read again the page is put together
+        // from what the library has and what the playlist has, so the playing track is on it in any case.
+        if (!LIB.holdsPlaying(LIB.byKey[key])) return LIB.guestFor(key, LIB.byKey[key]);
     }
     return LIB.byKey.hasOwnProperty(key) ? LIB.byKey[key] : -1;
+};
+// Whether the playing track is one of the tracks of an album of the library (asked once per track).
+LIB.held = { sig: '', yes: true };
+LIB.holdsPlaying = function (ai) {
+    var id = LZ.tf('%path%|%subsong%').Eval(), sig = LIB.gen + '|' + ai + '|' + id;
+    if (LIB.held.sig === sig) return LIB.held.yes;
+    var rows = LIB.tracks(ai), yes = false;
+    for (var i = 0; i < rows.length && !yes; i++) yes = rows[i].id === id;
+    LIB.held = { sig: sig, yes: yes };
+    return yes;
 };
 
 // ---------------------------------------------------------------- the page of a track that is not in the library
@@ -1675,6 +1860,8 @@ LIB.pageAlbum = function (st) {
 // library (files dragged into a playlist) has no album there, so one is put
 // together for it: the tracks of the playing playlist that lie in the same folder
 // and carry the same album tag, in the order of an album (disc, track, file name).
+// The same is done for an album the library knows only in part (ai: that album): its
+// tracks are added to those of the playlist, and the playing track is on the page always.
 // It stands in LIB.albums under an index of its own (LIB.GUEST) - not counted, not
 // listed, not searched - so the page draws, plays, rates and queues it like any album.
 //   list    its tracks          pos     where each of them stands in the playlist
@@ -1683,54 +1870,59 @@ LIB.GUEST = -2;
 LIB.guest = null;
 LIB.guestStale = false;
 LIB.GUEST_MAX = 3000;
-LIB.guestFor = function (key) {
+LIB.guestFor = function (key, ai) {
     var np = fb.GetNowPlaying();
     if (!np) return -1;
-    var loc = plman.GetPlayingItemLocation(), pi = loc.IsValid ? loc.PlaylistIndex : -1;
+    var loc = plman.GetPlayingItemLocation(), pi = loc.IsValid ? loc.PlaylistIndex : -1, lib = ai >= 0 ? LIB.albums[ai] : null;
     var guid = pi >= 0 ? plman.GetGUID(pi) : '', count = pi >= 0 ? plman.GetPlaylistItemCount(pi) : 0, nowId = LZ.tf('%path%|%subsong%').Eval();
-    var sig = key + '|' + guid + '|' + count + '|' + (pi < 0 ? nowId : ''), old = LIB.guest, i;
+    var sig = key + '|' + guid + '|' + count + '|' + (pi < 0 || lib ? nowId : '') + (lib ? '|' + LIB.gen + ':' + ai : ''), old = LIB.guest, i;
     if (old && old.sig === sig && !LIB.guestStale) {
         LIB.albums[LIB.GUEST] = old;
         return LIB.GUEST;
     }
-    var list = fb.CreateHandleList(), pos = [], h;
+    // what could be on the page, and where each of them stands in the playlist (-1: not in it)
+    var list = fb.CreateHandleList(), pos = [], h, part = fb.CreateHandleList(), at = [];
     if (pi >= 0) {
-        var items = plman.GetPlaylistItems(pi), keys = LIB.evalRows(items, ['$directory_path(%path%)', '%album%']), at = [];
-        for (i = 0; i < keys.length && at.length < LIB.GUEST_MAX; i++) if (keys[i][0] + '\n' + LZ.lower(keys[i][1]) === key) at.push(i);
-        var part = fb.CreateHandleList();
-        for (i = 0; i < at.length; i++) {
-            h = items.GetItem(at[i]);
+        var items = plman.GetPlaylistItems(pi), keys = LIB.evalRows(items, ['$directory_path(%path%)', '%album%']);
+        for (i = 0; i < keys.length && at.length < LIB.GUEST_MAX; i++) {
+            if (LZ.albumDir(keys[i][0]) + '\n' + LZ.lower(keys[i][1]) !== key) continue;
+            h = items.GetItem(i);
             part.AddItem(h);
             h.Dispose();
+            at.push(i);
         }
-        var tags = at.length ? LIB.evalRows(part, ['$num(%discnumber%,3)$num(%tracknumber%,6)', '%filename_ext%', '%path%|%subsong%']) : [], order = [], seen = {};
-        for (i = 0; i < tags.length; i++) {
-            if (seen.hasOwnProperty(tags[i][2])) continue;      // a track that is in the playlist twice is on the page once
-            seen[tags[i][2]] = true;
-            order.push(i);
-        }
-        order.sort(function (p, q) {
-            var a = tags[p][0] + LZ.lower(tags[p][1]), b = tags[q][0] + LZ.lower(tags[q][1]);
-            return a < b ? -1 : (a > b ? 1 : p - q);
-        });
-        for (i = 0; i < order.length; i++) {
-            h = part.GetItem(order[i]);
-            list.AddItem(h);
-            h.Dispose();
-            pos.push(at[order[i]]);
-        }
-        part.Dispose();
         items.Dispose();
     }
-    if (!list.Count) {
-        // it plays from no playlist (or is not found in it): the track alone
-        list.AddItem(np);
-        pos = [];
-        guid = '';
+    // the tracks the library has of this album
+    for (i = 0; lib && i < lib.count && at.length < LIB.GUEST_MAX; i++) {
+        h = LIB.item(lib, i);
+        part.AddItem(h);
+        h.Dispose();
+        at.push(-1);
     }
+    // the playing track itself: it may be in neither (it plays from no playlist)
+    part.AddItem(np);
+    at.push(-1);
+    var tags = LIB.evalRows(part, ['$num(%discnumber%,3)$num(%tracknumber%,6)', '%filename_ext%', '%path%|%subsong%']), order = [], seen = {};
+    for (i = 0; i < tags.length; i++) {
+        if (seen.hasOwnProperty(tags[i][2])) continue;      // a track that is there twice is on the page once
+        seen[tags[i][2]] = true;
+        order.push(i);
+    }
+    order.sort(function (p, q) {
+        var a = tags[p][0] + LZ.lower(tags[p][1]), b = tags[q][0] + LZ.lower(tags[q][1]);
+        return a < b ? -1 : (a > b ? 1 : p - q);
+    });
+    for (i = 0; i < order.length; i++) {
+        h = part.GetItem(order[i]);
+        list.AddItem(h);
+        h.Dispose();
+        pos.push(at[order[i]]);
+    }
+    part.Dispose();
     var info = LIB.evalRows(list, ['$directory_path(%path%)', '%album%', '$meta(album artist)', '$if2(%artist%,?)', '$left(%date%,4)', '$meta(genre,0)', '%length_seconds%']);
     var various = LZ.t('lib.various'), g = { guest: true, sig: sig, key: key, dir: info[0][0], album: info[0][1] === '?' ? '' : info[0][1], aa: info[0][2], first: info[0][3], firstLow: LZ.lower(info[0][3]), mixed: false,
-        year: /^\d{4}$/.test(info[0][4]) ? info[0][4] : '', genre: info[0][5] || '', type: 'none', start: -1000000, count: list.Count, secs: 0, list: list, pos: pos, plGuid: guid, plCount: count };
+        year: /^\d{4}$/.test(info[0][4]) ? info[0][4] : '', genre: info[0][5] || '', type: lib ? lib.type : 'none', label: lib ? lib.label : '', cat: lib ? lib.cat : '', start: -1000000, count: list.Count, secs: 0, list: list, pos: pos, plGuid: guid, plCount: count };
     for (i = 0; i < info.length; i++) {
         g.secs += parseFloat(info[i][6]) || 0;
         if (LZ.lower(info[i][3]) !== g.firstLow) g.mixed = true;
@@ -1812,7 +2004,7 @@ LIB.context = function () {
         if (it.type === 'card' || it.type === 'page' || (it.type === 'rank' && it.ai !== undefined)) take(it.ai, it.only);
         else if (it.ref && it.ref.albums) for (k = 0; k < it.ref.albums.length; k++) take(it.ref.albums[k]);     // a tile: an artist, a genre, a type
     }
-    var label = st.artist || st.genre || st.typeName || (albums.length === 1 ? LIB.albums[albums[0]].album : LZ.t('nav.' + (st.view === 'playing' || st.view === 'album' ? 'albums' : st.view)));
+    var label = st.artist || st.genre || st.label || st.typeName || (albums.length === 1 ? LIB.albums[albums[0]].album : LZ.t('nav.' + (st.view === 'playing' || st.view === 'album' ? 'albums' : st.view)));
     if (LIB.filter) label += ' \u00B7 ' + LIB.filter;
     return { all: false, albums: albums, only: only, label: label };
 };
@@ -1858,7 +2050,7 @@ LIB.play = function (ai, track) {
         // an album put together from a playlist: its tracks play where they stand in that playlist
         var gp = a.plGuid ? plman.FindByGUID(a.plGuid) : -1, gt = track || 0;
         LZ.saveCfg();
-        if (gp >= 0 && plman.GetPlaylistItemCount(gp) === a.plCount && gt < a.pos.length) {
+        if (gp >= 0 && plman.GetPlaylistItemCount(gp) === a.plCount && gt < a.pos.length && a.pos[gt] >= 0) {
             plman.ExecutePlaylistDefaultAction(gp, a.pos[gt]);
         } else {
             var gl = LIB.handles(ai);
@@ -1945,7 +2137,8 @@ LIB.ask = function () {
     if (at >= 0) {
         LIB.sel = LIB.albums[ai].start + at;
         // the chosen track is brought into view
-        LIB.scroll = Math.max(0, (at - 3) * LZ.s(34));
+        var sa = LIB.albums[ai];
+        LIB.scroll = Math.max(0, (at + (sa.heads ? LIB.discOf(sa, at) + 1 : 0) - 3) * LZ.s(34));
     }
     if (a.play) LIB.play(ai, Math.max(0, at));
     window.Repaint();
@@ -1991,7 +2184,12 @@ LIB.paintCard = function (gr, it, x, y, w, nowId) {
     var tx = cx + cs + s(16), tw = x + w - tx - s(14), btn = s(30), dir = a.key.split('\n')[0];
     var title = it.folder ? (dir.split('\\').pop() || dir) : (a.album || LZ.t('lib.noAlbum'));
     LZ.text(gr, title, LZ.font(14.5, 600), c.strong, tx, y + s(12), tw - btn - s(10), s(22), 0);
-    var sub = (it.folder ? dir : a.artist + (a.year ? '  \u00B7  ' + a.year : '')) + '  \u00B7  ' + LZ.t('lib.trackCount', a.count) + '  \u00B7  ' + LZ.dur(a.secs);
+    // a release of several discs says so: "4 x CD"
+    var st0 = LIB.state();
+    var R = a.discs ? LIB.release(a) : null, many = R ? '  \u00B7  ' + LZ.discLabel(R.media, 0, 0, a.discs.length) : '';
+    // (the catalogue number: in the view of a label, and in Albums while they are in the order of that number)
+    if (a.cat && (st0.view === 'labels' || (st0.view === 'albums' && /^cat/.test(LZ.cfg.libSort)))) many = '  \u00B7  ' + a.cat + many;
+    var sub = (it.folder ? dir : a.artist + (a.year ? '  \u00B7  ' + a.year : '')) + many + '  \u00B7  ' + LZ.t('lib.trackCount', a.count) + '  \u00B7  ' + LZ.dur(a.secs);
     LZ.text(gr, sub, LZ.F.small, c.muted, tx, y + s(33), tw - btn - s(10), s(18), 0);
     var bx = x + w - s(14) - btn, by = y + s(14), hovB = LIB.hit.hover === id + 'p';
     LZ.rrect(gr, bx, by, btn, btn, s(8), hovB ? c.greenBg : c.raise, hovB ? c.greenBd : c.border);
@@ -2002,12 +2200,25 @@ LIB.paintCard = function (gr, it, x, y, w, nowId) {
     // tracks: only the ones inside the visible part of the panel
     var rows = LIB.tracks(it.ai), rh = s(26), ry0 = y + s(56), wide = tw > s(520), count = it.only ? it.only.length : rows.length;
     var first = Math.max(0, Math.floor((LIB.viewTop - ry0) / rh)), last = Math.min(count - 1, Math.floor((LIB.viewBottom - ry0) / rh));
+    // several discs: each under a heading, which takes the room of one row
+    var heads = it.heads ? a.discs : null;
+    if (heads) first = Math.max(0, first - heads.length);
     // columns from the right: time, format, genre
     var timeW = s(48), codecW = wide ? s(70) : 0, genreW = tw > s(680) ? s(170) : 0;
     for (var i = first; i <= last; i++) {
         var ti = it.only ? it.only[i] : i, r = rows[ti];
         if (!r) continue;
-        var ry = ry0 + i * rh, rid = id + 't' + ti, gi = a.start + ti;
+        var dk = heads ? LIB.discOf(a, ti) : -1;
+        var ry = ry0 + (i + dk + 1) * rh, rid = id + 't' + ti, gi = a.start + ti;
+        if (ry > LIB.viewBottom) break;
+        if (heads && heads[dk].from === ti && ry > LIB.viewTop) {
+            var hy = ry - rh, hd = heads[dk], hf = LZ.t('lib.trackCount', hd.count) + '  \u00B7  ' + LZ.dur(hd.secs), hfw = Math.ceil(LZ.width(hf, LZ.F.small));
+            if (dk > 0) gr.DrawLine(tx - s(6), hy + 0.5, x + w - s(8), hy + 0.5, 1, c.borderSoft);
+            var hcw = LZ.chip(gr, (R.media || LZ.t('lib.disc')) + ' ' + hd.no, tx - s(2), hy + (rh - s(18)) / 2, 'g');
+            LZ.text(gr, a.named ? hd.name : '', LZ.font(12.5, 600), c.text, tx + hcw + s(8), hy, tw - hcw - hfw - s(24), rh, 0);
+            LZ.text(gr, hf, LZ.F.small, c.muted, x + w - s(18) - hfw, hy, hfw + s(4), rh, 1);
+        }
+        if (ry + rh < LIB.viewTop) continue;
         var playing = r.id === nowId, sel = gi === LIB.sel, hov = LIB.hit.hover === rid;
         if (playing) LZ.rrect(gr, tx - s(6), ry, tw + s(12), rh - 1, s(6), c.greenBg, null);
         else if (sel) LZ.rrect(gr, tx - s(6), ry, tw + s(12), rh - 1, s(6), c.sel, null);
@@ -2113,26 +2324,43 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
     if (img === undefined || img === null) LZ.noArt(gr, cx, cy, cs, cs);
     else LZ.cover(gr, img, cx, cy, cs, cs);
     var tx = cx + cs + s(28), tw = x + w - tx - s(24);
-    LZ.dot(gr, tx + s(4), cy + s(34), s(3.5), c.blue);
-    LZ.text(gr, LZ.t('lib.album').toUpperCase(), LZ.F.label, c.muted, tx + s(16), cy + s(24), tw, s(20), 0);
-    LZ.text(gr, a.album || LZ.t('lib.noAlbum'), LZ.font(25, 700), c.strong, tx, cy + s(44), tw, s(44), 0);
-    var facts = [a.year, LZ.t('lib.trackCount', a.count) + ', ' + LIB.length(a.secs)].filter(function (v) { return !!v; });
-    var aw = Math.min(tw * 0.5, Math.ceil(LZ.width(a.artist, LZ.F.strong)) + s(4));
-    LZ.text(gr, a.artist, LZ.F.strong, c.text, tx, cy + s(90), aw, s(24), 0);
-    LZ.text(gr, '  /  ' + facts.join('  /  '), LZ.F.body, c.muted, tx + aw, cy + s(90), tw - aw, s(24), 0);
-    // facts as chips
-    var kx = tx, ky = cy + s(122), plays = 0, most = 1;
+    // what is known about the album, as chips in two rows: the music (genre, release type, plays), then the release
+    // (medium with the disc that plays - "CD 1/4" -, exact format such as "FLAC 16/44.1 kHz", catalogue number);
+    // each only when the tags have it
+    var plays = 0, most = 1, R = LIB.release(a), nowRow = -1, music = [], release = [];
     for (i = 0; i < rows.length; i++) {
         plays += rows[i].plays;
         most = Math.max(most, rows[i].plays);
+        if (rows[i].id === nowId) nowRow = i;
     }
-    // the genre of the album and its exact format ("FLAC 16/44.1 kHz", "MP3 320 kbps")
-    if (a.genre) kx += LZ.chip(gr, a.genre, kx, ky, 'p') + s(6);
-    if (rows.length && rows[0].codec) kx += LZ.chip(gr, LIB.exactFormat(rows[0]), kx, ky, rows[0].lossless ? 'g' : 'y') + s(6);
-    if (plays) kx += LZ.chip(gr, LZ.t('lib.plays', LZ.num(plays)), kx, ky, 'y') + s(6);
-    for (i = 0; i < LIB.TYPES.length; i++) if (LIB.TYPES[i][0] === a.type && a.type !== 'none') kx += LZ.chip(gr, LIB.TYPES[i][1], kx, ky, 'n') + s(6);
+    if (a.genre) music.push([LZ.I.tag, a.genre, 'p']);
+    for (i = 0; i < LIB.TYPES.length; i++) if (LIB.TYPES[i][0] === a.type && a.type !== 'none') music.push([LZ.I.release, LIB.TYPES[i][1], 'n']);
+    if (plays) music.push([LZ.I.headphones, LZ.t('lib.plays', LZ.num(plays)), 'y']);
+    var discNo = a.discs ? (nowRow >= 0 ? a.discs[LIB.discOf(a, nowRow)].no : 0) : R.no;
+    var discText = LZ.discLabel(R.media, discNo, R.total, a.discs ? a.discs.length : 0);
+    if (discText) release.push([R.icon, discText, 'b']);
+    if (rows.length && rows[0].codec) release.push([LZ.I.wave, LIB.exactFormat(rows[0]), rows[0].lossless ? 'g' : 'y']);
+    if (R.cat) release.push([LZ.I.hash, R.cat, 'n']);
+    var chipRows = [music, release].filter(function (g) { return g.length > 0; });
+    // with two rows of chips the title sits a little higher
+    var up = chipRows.length > 1 ? s(14) : 0, ty = cy - up;
+    LZ.dot(gr, tx + s(4), ty + s(34), s(3.5), c.blue);
+    LZ.text(gr, LZ.t('lib.album').toUpperCase(), LZ.F.label, c.muted, tx + s(16), ty + s(24), tw, s(20), 0);
+    LZ.text(gr, a.album || LZ.t('lib.noAlbum'), LZ.font(25, 700), c.strong, tx, ty + s(44), tw, s(44), 0);
+    var facts = [a.year, LZ.t('lib.trackCount', a.count) + ', ' + LIB.length(a.secs)].filter(function (v) { return !!v; });
+    var aw = Math.min(tw * 0.5, Math.ceil(LZ.width(a.artist, LZ.F.strong)) + s(4));
+    LZ.text(gr, a.artist, LZ.F.strong, c.text, tx, ty + s(90), aw, s(24), 0);
+    LZ.text(gr, '  /  ' + facts.join('  /  '), LZ.F.body, c.muted, tx + aw, ty + s(90), tw - aw, s(24), 0);
+    for (var cr = 0; cr < chipRows.length; cr++) {
+        var kx = tx, ky = up ? ty + s(120) + cr * s(25) : cy + s(122);
+        for (i = 0; i < chipRows[cr].length; i++) {
+            var fact = chipRows[cr][i];
+            if (kx + LZ.chipIcon(gr, fact[0], fact[1], null) > tx + tw) break;      // a narrow window: what does not fit is left out
+            kx += LZ.chipIcon(gr, fact[0], fact[1], kx, ky, fact[2]) + s(6);
+        }
+    }
     // actions
-    var bx = tx, by = cy + s(160);
+    var bx = tx, by = cy + s(160) + (up ? s(4) : 0);
     bx += LIB.pageButton(gr, 'pgplay', LZ.I.play, LZ.t('lib.play'), bx, by, true, false, function () { LIB.play(ai, 0); });
     bx += LIB.pageButton(gr, 'pgshuf', LZ.I.shuffle, LZ.t('play.shuffle'), bx, by, false, !!LZ.cfg.shuffle || plman.PlaybackOrder >= 3, function () {
         // a switch: on mixes this album, off goes back to playing in order
@@ -2203,10 +2431,36 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
 
     // tracks: between the column titles and the strip at the bottom; LIB.scroll moves them
     var ry0 = top + lh, areaBottom = y + h - it.moreH - 1, areaH = Math.max(0, areaBottom - ry0), zebra = LZ.mix(c.panel, c.bg, 0.55);
+    // several discs: each under a heading, which takes the room of one row
+    var heads = a.heads ? a.discs : null;
+    // "Now playing" follows the music: when the playing track is not in view (another track began, the page
+    // was opened), its row is brought there, a third of the way down, with what comes next below it
+    var follow = LIB.followAsk && LIB.state().view === 'playing';
+    LIB.followAsk = false;
+    if (follow && nowRow >= 0 && areaH > rh) {
+        var fk = heads ? LIB.discOf(a, nowRow) : -1, fy = (nowRow + fk + 1) * rh;
+        var fTop = fy - (heads && heads[fk].from === nowRow ? rh : 0);      // (with the heading of its disc)
+        if (fTop < LIB.scroll || fy + rh > LIB.scroll + areaH) {
+            LIB.wish = null;
+            LIB.scroll = LZ.clamp(fy - Math.floor((areaH - rh) / 3 / rh) * rh, 0, Math.max(0, LIB.total - LIB.bodyH));
+        }
+    }
     var first = Math.max(0, Math.floor(LIB.scroll / rh)), last = Math.min(rows.length - 1, Math.floor((LIB.scroll + areaH) / rh));
+    if (heads) first = Math.max(0, first - heads.length);
     gr.PushLayer(x + 1, ry0, w - 2, areaH);
     for (i = first; i <= last; i++) {
-        var r = rows[i], ry = ry0 + i * rh - LIB.scroll, rid = 'pg' + i, gi = a.start + i;
+        var dk = heads ? LIB.discOf(a, i) : -1;
+        var r = rows[i], ry = ry0 + (i + dk + 1) * rh - LIB.scroll, rid = 'pg' + i, gi = a.start + i;
+        if (ry >= ry0 + areaH) break;
+        if (heads && heads[dk].from === i && ry > ry0) {
+            var hy = ry - rh, hd = heads[dk], hf = LZ.t('lib.trackCount', hd.count) + ', ' + LIB.length(hd.secs), hfw = Math.ceil(LZ.width(hf, LZ.F.small));
+            gr.FillRectangle(x + 1, hy, w - 2, rh, c.header);
+            gr.DrawLine(x + 1, hy + rh - 0.5, x + w - 1, hy + rh - 0.5, 1, c.borderSoft);
+            var hcw = LZ.chip(gr, (R.media || LZ.t('lib.disc')) + ' ' + hd.no, px, hy + (rh - s(18)) / 2, 'g');
+            LZ.text(gr, a.named ? hd.name : '', LZ.font(13, 600), c.strong, px + hcw + s(12), hy, w - s(72) - hcw - hfw, rh, 0);
+            LZ.text(gr, hf, LZ.F.small, c.muted, right - hfw - s(4), hy, hfw + s(4), rh, 1);
+        }
+        if (ry + rh <= ry0) continue;
         var playing = r.id === nowId, sel = gi === LIB.sel, hov = LIB.hit.hover === rid || (LIB.hit.hover || '').indexOf('pgr' + i + '_') === 0;
         if (playing) gr.FillRectangle(x + 1, ry, w - 2, rh, c.greenBg);
         else if (sel) gr.FillRectangle(x + 1, ry, w - 2, rh, c.sel);
@@ -2265,23 +2519,934 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
     }
 };
 
+// ---------------------------------------------------------------- pictures of artists and logos of labels
+
+// A tile of an artist or of a record label shows a picture file named like it: data\artists\<name>.jpg,
+// data\labels\<name>.png (also .jpeg, .gif). The file is looked for once; without one the tile shows the
+// cover of the newest album. The files are put there by hand or by LIB.Pics below.
+LIB.logos = {};
+LIB.logoKept = [];                  // the ids whose pictures are in memory, oldest first
+LIB.LOGO_MAX = 120;
+LIB.PIC_EXT = ['.png', '.jpg', '.jpeg', '.gif'];
+LIB.keepLogo = function (id, img) {
+    LIB.logos[id] = img || null;
+    if (!img) return;
+    LIB.logoKept.push(id);
+    // a long walk through thousands of artists must not keep thousands of photos in memory
+    while (LIB.logoKept.length > LIB.LOGO_MAX) {
+        var old = LIB.logoKept.shift(), was = LIB.logos[old];
+        if (old === id || !was) continue;
+        delete LIB.logos[old];
+        if (was.Dispose) was.Dispose();
+    }
+};
+LIB.dropLogos = function () {
+    for (var i = 0; i < LIB.logoKept.length; i++) {
+        var was = LIB.logos[LIB.logoKept[i]];
+        if (was && was.Dispose) was.Dispose();
+    }
+    LIB.logos = {};
+    LIB.logoKept = [];
+};
+LIB.picBase = function (kind, name) {
+    return LZ.dataDir + (kind === 'artist' ? 'artists' : 'labels') + '\\' + String(name).replace(/[\\\/:*?"<>|]/g, '_').replace(/[. ]+$/, '');
+};
+LIB.picture = function (kind, ref) {
+    var id = kind + '|' + ref.key;
+    if (LIB.logos.hasOwnProperty(id)) return LIB.logos[id];
+    var base = LIB.picBase(kind, ref.name), img = null;
+    for (var i = 0; i < LIB.PIC_EXT.length && !img; i++) if (utils.IsFile(base + LIB.PIC_EXT[i])) img = utils.LoadImage(base + LIB.PIC_EXT[i]);
+    LIB.keepLogo(id, img);
+    return LIB.logos[id];
+};
+LIB.logo = function (ref) { return LIB.picture('label', ref); };
+
+// Fetching the pictures. Off until it is switched on in the settings (names from the library are sent to
+// MusicBrainz, Wikimedia and - with a token - Discogs). For a tile that comes into view without a picture:
+//   1. which entity is it? the MusicBrainz ids of the tags say (artist id; for a label the release id, whose
+//      release names its labels); without ids MusicBrainz is searched by name and only an exact match counts
+//   2. the links of that entity: a picture / logo at Wikimedia Commons, its Wikidata item (image P18, logo
+//      P154), its Discogs page
+//   3. the picture is saved under the name of the artist / label; a file that is there is never replaced
+// One thing at a time and MusicBrainz at most once a second, as it asks. What has no picture is asked
+// again after 30 days, what failed after an hour.
+// The tiles on screen come first. When none of them waits, the library is gone through in the background
+// (LIB.Pics.crawl): an artist, an album without a cover, a label, and so on in turn. With a large library
+// that takes many hours; it goes on wherever it stopped (what was asked is written to data\pictures.json).
+// Covers (LIB.Pics.cover): only for an album that has none - neither in its files nor as a picture in its
+// folder, which foobar2000 is asked about (LIB.Pics.probeTick). The release is named by the MusicBrainz ids
+// of the tags, or searched by artist and title (only an exact match counts); the picture comes from the
+// Cover Art Archive or, with a token, from Discogs, and is kept in data\covers - the music folders stay
+// as they are.
+// What can fail, and what follows:
+//   - a source (Wikimedia, Discogs) does not give the picture: the next source is tried for the same name;
+//     a source that failed twice in a row is left alone for 15 minutes, the others go on
+//   - nothing answers at all, or MusicBrainz stays busy: after three names in a row a break of two minutes
+LIB.Pics = {
+    UA: 'lizard-foobar2000/' + LZ.VERSION + ' ( https://github.com/hbrtkp/foobar2000-lizard-theme )',
+    MB: 'https://musicbrainz.org/ws/2/',
+    GAP: 1100, AGAIN: 30 * 86400, SOON: 3600, MAXQ: 40, WAIT: 30000, DLWAIT: 45000, OFF: 900, PAUSE: 120,
+    file: LZ.dataDir + 'pictures.json',
+    known: null, queue: [], job: null, task: 0, then: null, lastMB: 0, guard: 0, unsaved: 0, dl: '', fails: 0, pause: 0, badToken: '',
+    host: '', why: '', seen: null, req: null, off: {}, bad: {}, late: {}, xhr: null, noPull: false,
+    cur: null, coverQ: [], probeBusy: null, probeTimer: 0, has: null, hasNew: 0, saveTimer: 0, moreTimer: 0
+};
+// Whose server it is: the pictures and the answers of one source fail together.
+LIB.Pics.group = function (host) {
+    if (/(^|\.)(coverartarchive|archive)\.org$/i.test(host)) return 'caa';
+    return /(^|\.)(wikimedia|wikidata)\.org$/i.test(host) ? 'wikimedia' : (/(^|\.)discogs\.com$/i.test(host) ? 'discogs' : String(host).toLowerCase());
+};
+// Is there a source that could give a picture of this kind right now?
+LIB.Pics.canDo = function (kind) {
+    return (!!this.token() && !this.isOff('discogs')) || !this.isOff(kind === 'album' ? 'caa' : 'wikimedia');
+};
+LIB.Pics.isOff = function (group) { return utils.Now() < (this.off[group] || 0); };
+// The tiles on the screen are asked about again when a break is over.
+LIB.Pics.wake = function (seconds) {
+    var P = this;
+    window.SetTimeout(function () {
+        window.Repaint();
+        P.next();
+    }, seconds * 1000 + 500);
+};
+// The settings were changed (switched on again, another token): what failed is tried anew at once.
+LIB.Pics.fresh = function () {
+    var P = this, k;
+    if (P.seen === LZ.cfg.pics) return;
+    if (P.seen !== null) {
+        P.pause = 0;
+        P.fails = 0;
+        P.off = {};
+        P.bad = {};
+        P.xhrAt = 0;
+        P.noPull = false;
+        for (k in P.load()) if (P.known.hasOwnProperty(k) && P.known[k].s === 'net') delete P.known[k];
+    }
+    P.seen = LZ.cfg.pics;
+};
+// The Discogs token to use: none when Discogs turned the one of the settings down in this session.
+LIB.Pics.token = function () {
+    var t = this.cfg().discogs || '';
+    return t && t !== this.badToken ? t : '';
+};
+LIB.Pics.cfg = function () { return LZ.cfg.pics || { on: false, discogs: '' }; };
+LIB.Pics.load = function () {
+    if (!this.known) this.known = LZ.readJSON(this.file, {}) || {};
+    return this.known;
+};
+LIB.Pics.save = function () {
+    if (this.known && this.unsaved) LZ.writeJSON(this.file, this.known);
+    this.unsaved = 0;
+};
+// A tile without a picture was painted: line it up, unless it was asked lately.
+LIB.Pics.want = function (kind, ref) {
+    var P = this, i, job = P.eligible(kind, ref);
+    if (!job || (P.job && P.job.id === job.id)) return;
+    for (i = 0; i < P.queue.length; i++) if (P.queue[i].id === job.id) return;
+    P.queue.push(job);
+    if (P.queue.length > P.MAXQ) P.queue.shift();
+    P.next();
+};
+// Is it time to ask about this artist / label? Returns what to ask, or null.
+LIB.Pics.eligible = function (kind, ref) {
+    var P = this, C = P.cfg();
+    P.fresh();
+    if (!C.on || !ref.name || /^(\?|various artists|various|va|unknown( artist)?)$/i.test(ref.name)) return null;
+    var id = kind + '|' + ref.key;
+    if (utils.Now() < P.pause || !P.canDo(kind) || !P.due(id)) return null;
+    return { id: id, kind: kind, key: ref.key, name: ref.name, albums: ref.albums.slice(-3) };
+};
+// Not asked yet, or long enough ago (a new Discogs token is a reason to ask again about what had no picture).
+LIB.Pics.due = function (id) {
+    var k = this.load()[id];
+    return !k || utils.Now() - k.t >= (k.s === 'net' ? this.SOON : this.AGAIN) || (k.s === 'none' && !!this.token() && !k.d);
+};
+LIB.Pics.next = function () {
+    var P = this, more;
+    if (P.job || !P.cfg().on) return;
+    // nothing on screen waits: the library is gone through
+    if (!P.queue.length) {
+        more = P.crawl();
+        if (more === 'more') {
+            // (still looking for a name that is due: on in a moment - one such wait at a time)
+            if (!P.moreTimer) {
+                P.moreTimer = window.SetTimeout(function () {
+                    P.moreTimer = 0;
+                    P.next();
+                }, 250);
+            }
+            return;
+        }
+        if (more) {
+            more.bg = true;
+            P.queue.push(more);
+        }
+    }
+    // (what no source can give right now is asked about when a source is back)
+    while (P.queue.length && !P.job) {
+        more = P.queue.pop();       // what was seen last is on the screen now
+        if (P.canDo(more.kind)) P.job = more;
+    }
+    if (!P.job) return;
+    try {
+        if (P.job.kind === 'album') P.cover(P.job);
+        else P.identify(P.job);
+    } catch (e) {
+        P.done('net', 'error: ' + e.message);
+    }
+};
+// One request; the answer comes to `then` as an object (null when the server said no) and the status.
+// (Asked the way the Last.fm and ListenBrainz requests of the theme are: with the name of the theme as user agent.)
+LIB.Pics.get = function (url, mb, then) {
+    this.req = { url: url, mb: mb, then: then, tries: 0 };
+    this.send(this.req, 0);
+};
+LIB.Pics.send = function (req, later) {
+    var P = this, wait = Math.max(later, req.mb ? P.lastMB + P.GAP - Date.now() : 0, 0), job = P.job;
+    window.SetTimeout(function () {
+        if (P.job !== job) return;
+        // switched off meanwhile: nothing more is asked, what was begun is dropped (and asked again when it is on)
+        if (!P.cfg().on) {
+            P.job = null;
+            P.then = null;
+            P.queue = [];
+            return;
+        }
+        if (req.mb) P.lastMB = Date.now();
+        P.then = req.then;
+        P.host = (/^https?:\/\/([^\/?]+)/.exec(req.url) || ['', '?'])[1];
+        P.task = utils.HTTPRequestAsync(window.ID, 0, req.url, P.UA);
+        P.guard = window.SetTimeout(function () { if (P.job === job && P.then === req.then) P.lost(req, 'no answer from ' + P.host + ' within 30 seconds'); }, P.WAIT);
+    }, wait);
+};
+// A request that brought nothing. MusicBrainz is needed for every name: the name is given up (and that counts
+// towards the break). Another server is one source of several: the next one is tried.
+LIB.Pics.lost = function (req, why) {
+    var P = this, job = P.job;
+    P.then = null;
+    P.task = 0;
+    if (req && !req.mb) P.failed(job, why);
+    else P.done('net', why, true);
+};
+LZ.on('http', function (task, ok, text, status) {
+    var P = LIB.Pics, then = P.then, obj = null;
+    if (!P.job || task !== P.task || !then) return;
+    window.ClearTimeout(P.guard);
+    P.then = null;
+    P.task = 0;
+    // no answer at all, trouble at the server, or "slow down" (MusicBrainz says 503 to that): try again later
+    var said = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').slice(0, 160);
+    // "busy, try again later" (MusicBrainz says so now and then): the same request again, after 4 and after 8 seconds
+    if (ok && (status === 503 || status === 429) && P.req && P.req.tries < 2) {
+        P.req.tries++;
+        P.send(P.req, 4000 * P.req.tries);
+        return;
+    }
+    if (!ok || status >= 500 || status === 429) {
+        P.lost(P.req, (ok ? 'status ' + status + ' from ' : 'no answer from ') + P.host + (said ? ': ' + said : ''));
+        return;
+    }
+    if (!(status >= 400)) {
+        try { obj = JSON.parse(text); } catch (e) { obj = null; }
+        // an answer that is no JSON is no answer
+        if (!obj) {
+            P.lost(P.req, 'no JSON from ' + P.host + ' (status ' + status + '): ' + said);
+            return;
+        }
+    }
+    try {
+        then(obj, status || 200);
+    } catch (e2) {
+        P.done('net', 'error: ' + e2.message);
+    }
+});
+// The first MusicBrainz id in the given tags of the newest albums of the job.
+LIB.Pics.tagId = function (job, fields, plain) {
+    for (var n = job.albums.length - 1; n >= 0; n--) {
+        var a = LIB.albums[job.albums[n]];
+        if (!a || (plain && a.mixed)) continue;
+        var h = LIB.item(a, 0), v = '';
+        for (var i = 0; i < fields.length && !v; i++) v = (String(LZ.tf('[%' + fields[i] + '%]').EvalWithMetadb(h)).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i) || [''])[0];
+        h.Dispose();
+        if (v) return v.toLowerCase();
+    }
+    return '';
+};
+LIB.Pics.identify = function (job) {
+    var P = this, id;
+    if (job.kind === 'artist') {
+        id = P.tagId(job, ['musicbrainz_albumartistid', 'musicbrainz album artist id'], false) || P.tagId(job, ['musicbrainz_artistid', 'musicbrainz artist id'], true);
+        if (id) P.links(job, id);
+        else P.search(job);
+        return;
+    }
+    // a label: the release of one of its albums names its labels
+    id = P.tagId(job, ['musicbrainz_albumid', 'musicbrainz album id'], false);
+    if (!id) {
+        P.search(job);
+        return;
+    }
+    P.get(P.MB + 'release/' + id + '?inc=labels&fmt=json', true, function (o) {
+        var list = (o && o['label-info']) || [], hit = '', only = '';
+        for (var i = 0; i < list.length; i++) {
+            if (!list[i].label || !list[i].label.id) continue;
+            only = only ? '-' : list[i].label.id;
+            if (LZ.lower(list[i].label.name || '') === job.key) hit = list[i].label.id;
+        }
+        if (hit || (only && only !== '-')) P.links(job, hit || only);
+        else P.search(job);
+    });
+};
+LIB.Pics.search = function (job) {
+    var P = this, what = job.kind === 'artist' ? 'artist' : 'label';
+    var q = encodeURIComponent(what + ':"' + job.name.replace(/([+\-&|!(){}\[\]^"~*?:\\\/])/g, '\\$1') + '"');
+    P.get(P.MB + what + '?query=' + q + '&limit=5&fmt=json', true, function (o) {
+        if (!o) {               // (the query was turned down: nothing to find)
+            P.done('none');
+            return;
+        }
+        var list = o[what + 's'] || [], id = '';
+        // only a result with the same name and a full score: a wrong picture is worse than none
+        for (var i = 0; i < list.length && !id; i++) if (parseInt(list[i].score, 10) >= 95 && LZ.lower(list[i].name || '') === job.key) id = list[i].id;
+        if (id) P.links(job, id);
+        else P.done('none');
+    });
+};
+LIB.Pics.links = function (job, mbid) {
+    var P = this, what = job.kind === 'artist' ? 'artist' : 'label';
+    P.get(P.MB + what + '/' + mbid + '?inc=url-rels&fmt=json', true, function (o) {
+        if (!o) {               // (MusicBrainz does not know this id any more)
+            P.done('none');
+            return;
+        }
+        var rels = o.relations || [], m;
+        job.commons = '';
+        job.wikidata = '';
+        job.discogs = '';
+        for (var i = 0; i < rels.length; i++) {
+            var url = rels[i].url && rels[i].url.resource ? String(rels[i].url.resource) : '', type = rels[i].type;
+            if ((type === 'image' || type === 'logo') && !job.commons && (m = /commons\.wikimedia\.org\/wiki\/(?:File|Image):(.+)$/i.exec(url))) {
+                try { job.commons = decodeURIComponent(m[1]); } catch (e) { job.commons = m[1]; }
+            } else if (type === 'wikidata' && (m = /(Q\d+)\s*$/.exec(url))) job.wikidata = m[1];
+            else if (type === 'discogs' && (m = /discogs\.com\/(?:[a-z]{2}\/)?(artist|label)\/(\d+)/i.exec(url))) job.discogs = m[2];
+        }
+        job.hasDiscogs = !!job.discogs;
+        P.source(job);
+    });
+};
+// The sources in turn: a file at Commons named by MusicBrainz, the Wikidata item, Discogs.
+LIB.Pics.source = function (job) {
+    var P = this, token = P.token();
+    if (job.kind === 'album') {
+        P.coverSource(job);
+        return;
+    }
+    // (a source that is left alone for now is not asked; the name is then tried again in an hour)
+    if ((job.commons || job.wikidata) && P.isOff('wikimedia')) {
+        job.commons = '';
+        job.wikidata = '';
+        job.left = Math.max(job.left || 0, P.off.wikimedia);
+    }
+    if (job.discogs && token && P.isOff('discogs')) {
+        job.discogs = '';
+        job.left = Math.max(job.left || 0, P.off.discogs);
+    }
+    if (job.commons) {
+        var file = job.commons;
+        job.commons = '';
+        P.get('https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&iiprop=url&iiurlwidth=330&format=json&titles=' + encodeURIComponent('File:' + file), false, function (o) {
+            var pages = (o && o.query && o.query.pages) || {}, url = '', k;
+            for (k in pages) if (pages.hasOwnProperty(k) && pages[k].imageinfo && pages[k].imageinfo[0]) url = pages[k].imageinfo[0].thumburl || pages[k].imageinfo[0].url || '';
+            if (url) P.fetch(job, url);
+            else P.source(job);
+        });
+    } else if (job.wikidata) {
+        var q = job.wikidata, prop = job.kind === 'artist' ? 'P18' : 'P154';
+        job.wikidata = '';
+        P.get('https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=' + q + '&property=' + prop, false, function (o) {
+            var cl = (o && o.claims && o.claims[prop]) || [], name = '';
+            for (var i = 0; i < cl.length && !name; i++) {
+                var dv = cl[i].mainsnak && cl[i].mainsnak.datavalue;
+                if (dv && typeof dv.value === 'string') name = dv.value;
+            }
+            job.commons = name;
+            P.source(job);
+        });
+    } else if (job.discogs && token) {
+        var did = job.discogs;
+        job.discogs = '';
+        P.get('https://api.discogs.com/' + (job.kind === 'artist' ? 'artists/' : 'labels/') + did + '?token=' + encodeURIComponent(token), false, function (o, status) {
+            if (status === 401 || status === 403) {
+                // Discogs does not take the token: said once, and Discogs is left alone until the token changes
+                P.badToken = token;
+                utils.ShowPopupMessage(LZ.t('pics.badToken'), 'lizard');
+            } else job.asked = true;
+            var im = (o && o.images) || [], url = '';
+            for (var i = 0; i < im.length; i++) {
+                var u = im[i].uri || im[i].resource_url;
+                if (u && (!url || im[i].type === 'primary')) url = u;
+            }
+            if (url) P.fetch(job, url);
+            else P.source(job);
+        });
+    } else {
+        P.end(job);
+    }
+};
+// No source is left.
+LIB.Pics.end = function (job) {
+    if (job.err) this.done('net', job.err);
+    else if (job.left) this.done('net', 'a source that failed before was left out for now', false, true);
+    else this.done('none', job.soft || '');
+};
+// A source did not give the picture. hard: the server refused or did not answer (twice in a row: it is left
+// alone for 15 minutes); not hard: it simply has nothing usable for this name. The next source is tried.
+LIB.Pics.failed = function (job, why, soft) {
+    var P = this, g = P.group(P.host);
+    if (!job || P.job !== job) return;
+    window.ClearTimeout(P.guard);
+    if (P.xhr) {
+        try { P.xhr.abort(); } catch (e) {}
+        P.xhr = null;
+    }
+    P.dl = '';
+    console.log('lizard pictures: ' + job.name + ' - ' + why);
+    if (soft) {
+        if (!job.soft) job.soft = why;
+    } else {
+        if (!job.err) job.err = why;
+        P.bad[g] = (P.bad[g] || 0) + 1;
+        if (P.bad[g] >= 2) {
+            P.bad[g] = 0;
+            P.off[g] = utils.Now() + P.OFF;
+            console.log('lizard pictures: ' + g + ' failed twice in a row and is left alone for 15 minutes');
+            P.wake(P.OFF);
+        }
+    }
+    try {
+        P.source(job);
+    } catch (e2) {
+        P.done('net', 'error: ' + e2.message);
+    }
+};
+// Wikimedia gives its pictures only to who says who asks, and utils.DownloadFileAsync cannot say it. Such a
+// download is made with the request object of Windows, under the same name as the other requests: it is
+// asked five times a second whether it is done, and the bytes are written with ADODB.Stream.
+// Says false when Windows has no such object (the download is then made the usual way).
+// Windows has several such objects (the first one does not know the proxy of the system, the others do):
+// one that cannot be made or gets no answer at all is not used again, the next one takes over.
+LIB.Pics.XHR = ['MSXML2.ServerXMLHTTP.6.0', 'MSXML2.XMLHTTP.6.0', 'Microsoft.XMLHTTP'];
+LIB.Pics.xhrAt = 0;
+LIB.Pics.pull = function (job, url, path) {
+    var P = this, x = null, at = P.xhrAt;
+    for (; P.xhrAt < P.XHR.length && !x; ) {
+        try {
+            at = P.xhrAt;
+            x = new ActiveXObject(P.XHR[at]);
+            x.open('GET', url, true);
+            x.setRequestHeader('User-Agent', P.UA);
+            x.send();
+        } catch (e) {
+            x = null;
+            P.xhrAt++;
+        }
+    }
+    if (!x) return false;
+    P.xhr = x;
+    var ask = function () {
+        if (P.job !== job || P.xhr !== x) return;
+        var state = 4, status = 0, said = '';
+        try { state = x.readyState; } catch (e1) { state = 4; }
+        if (state !== 4) {
+            window.SetTimeout(ask, 200);
+            return;
+        }
+        P.xhr = null;
+        try { status = x.status; } catch (e2) { status = 0; }
+        if (!status && P.xhrAt === at && at + 1 < P.XHR.length) {
+            P.xhrAt++;
+            if (P.pull(job, url, path)) return;
+        }
+        if (status !== 200) {
+            try { said = String(x.responseText).replace(/\s+/g, ' ').slice(0, 160); } catch (e3) { said = ''; }
+            // (404: the file is gone - nothing wrong with the server)
+            P.arrived(path, false, (status ? 'status ' + status : 'no answer') + (said ? ': ' + said : ''), status === 404 || status === 410);
+            return;
+        }
+        try {
+            var st = new ActiveXObject('ADODB.Stream');
+            st.Type = 1;
+            st.Open();
+            st.Write(x.responseBody);
+            st.SaveToFile(path, 2);
+            st.Close();
+        } catch (e4) {
+            // (this way of downloading does not work here: the usual one is used from now on, also for this picture)
+            console.log('lizard pictures: ' + job.name + ' - the picture could not be written (' + e4.message + '), the download of JScript Panel 3 is used instead');
+            P.noPull = true;
+            window.ClearTimeout(P.guard);
+            if (utils.IsFile(path)) utils.RemovePath(path);
+            P.fetch(job, url);
+            return;
+        }
+        P.arrived(path, true, '');
+    };
+    window.SetTimeout(ask, 200);
+    return true;
+};
+LIB.Pics.fetch = function (job, url) {
+    var P = this, ext = (/\.(png|jpe?g|gif)(?:[?#].*)?$/i.exec(url) || ['', 'jpg'])[1].toLowerCase(), base = LIB.picBase(job.kind, job.name);
+    // (a cover is kept under one name, whatever the picture is)
+    if (job.kind === 'album') {
+        base = job.base;
+        ext = 'jpg';
+    }
+    // a picture that is there already (put there by hand meanwhile) stays
+    for (var i = 0; i < LIB.PIC_EXT.length; i++) {
+        if (utils.IsFile(base + LIB.PIC_EXT[i])) {
+            P.done('ok');
+            return;
+        }
+    }
+    utils.CreateFolder(base.replace(/[^\\]*$/, ''));
+    if (!P.cfg().on) {
+        P.job = null;
+        P.queue = [];
+        return;
+    }
+    var path = P.dl = base + '.' + ext, own = false;
+    P.host = (/^https?:\/\/([^\/?]+)/.exec(url) || ['', '?'])[1];
+    if (P.group(P.host) === 'wikimedia' && !P.noPull) own = P.pull(job, url, path);
+    if (!own) {
+        // (the function is simply called: asking a host object whether it has a method says "no" also when it has)
+        try {
+            utils.DownloadFileAsync(window.ID, url, path);
+        } catch (e) {
+            P.done('net', 'utils.DownloadFileAsync did not work (' + e.message + '): a newer JScript Panel 3 may be needed');
+            return;
+        }
+    }
+    P.guard = window.SetTimeout(function () {
+        if (P.job !== job || P.dl !== path) return;
+        // (the file may be there although nobody said so)
+        if (utils.IsFile(path)) {
+            P.arrived(path, true, '');
+            return;
+        }
+        // (a download of utils.DownloadFileAsync cannot be called off: when it ends after all, the picture is taken)
+        if (!own) P.late[path] = job;
+        P.failed(job, 'the download from ' + P.host + ' did not end within 45 seconds');
+    }, P.DLWAIT);
+};
+// A download has ended (said by JScript Panel 3 or by the request object).
+LIB.Pics.arrived = function (path, success, error_text, soft) {
+    var P = this, job = P.job, img, id;
+    if (!job || !P.dl || path !== P.dl) {
+        P.afterAll(path, success);
+        return;
+    }
+    window.ClearTimeout(P.guard);
+    if (!success || !utils.IsFile(path)) {
+        P.failed(job, 'the download from ' + P.host + ' failed' + (error_text ? ': ' + String(error_text).slice(0, 200) : ''), soft);
+        return;
+    }
+    // what came must be a picture (not the page of an error): otherwise it is thrown away
+    img = utils.LoadImage(path);
+    id = job.id;
+    if (!img) {
+        utils.RemovePath(path);
+        P.failed(job, 'what ' + P.host + ' sent is no picture', true);
+        return;
+    }
+    P.bad[P.group(P.host)] = 0;
+    P.done('ok');
+    if (job.kind === 'album') img.Dispose();
+    else LIB.keepLogo(id, img);
+};
+// A download that had been given up ended after all: its picture is taken, unless another one came meanwhile.
+LIB.Pics.afterAll = function (path, success) {
+    var P = this, was = P.late[path], id = was ? was.id : '', base = String(path).replace(/\.[^.\\]*$/, ''), i, img;
+    if (!was) return;
+    delete P.late[path];
+    if (!success || !utils.IsFile(path)) return;
+    for (i = 0; i < LIB.PIC_EXT.length; i++) {
+        if (base + LIB.PIC_EXT[i] !== path && utils.IsFile(base + LIB.PIC_EXT[i])) {
+            utils.RemovePath(path);
+            return;
+        }
+    }
+    img = utils.LoadImage(path);
+    if (!img) {
+        utils.RemovePath(path);
+        return;
+    }
+    P.load()[id] = { s: 'ok', t: utils.Now() };
+    P.unsaved++;
+    P.save();
+    if (was.kind === 'album') {
+        img.Dispose();
+        P.coverCame(was);
+    } else {
+        LIB.keepLogo(id, img);
+    }
+    window.Repaint();
+};
+// state: 'ok', 'none' (no picture: asked again in a month) or 'net' (it did not work: asked again in an hour).
+// why: what went wrong, for the console of foobar2000 and for pictures.json - that is how a failure is found.
+// conn: nothing answered or MusicBrainz stayed busy (counts towards the break). quiet: not for the console.
+LIB.Pics.done = function (state, why, conn, quiet) {
+    var P = this, job = P.job;
+    if (!job) return;
+    window.ClearTimeout(P.guard);
+    if (P.xhr) {
+        try { P.xhr.abort(); } catch (e) {}
+        P.xhr = null;
+    }
+    P.job = null;
+    P.then = null;
+    P.task = 0;
+    P.dl = '';
+    P.load()[job.id] = { s: state, t: utils.Now() };
+    if (why) {
+        P.known[job.id].e = why;
+        // (what a source said was put on the console when it said it)
+        if (!quiet && why !== job.err && why !== job.soft) console.log('lizard pictures: ' + job.name + ' - ' + why);
+    }
+    // (a source was left out: the name is asked about again as soon as that source is back, not in an hour)
+    if (state === 'net' && job.left && !job.err) P.known[job.id].t = job.left - P.SOON;
+    // ("d": Discogs was asked too, or has no page for it - a token that comes later changes nothing)
+    if (state === 'none' && (job.asked || !job.hasDiscogs)) P.known[job.id].d = 1;
+    P.unsaved++;
+    if (state === 'ok') {
+        if (job.kind === 'album') P.coverCame(job);
+        else delete LIB.logos[job.id];
+        window.Repaint();
+    }
+    // a connection that does not work is not tried for every tile on the screen: after three such failures in
+    // a row nothing is asked for two minutes. Any other failure is the trouble of one name: the others go on.
+    if (state === 'net' && conn && ++P.fails >= 3) {
+        P.fails = 0;
+        P.queue = [];
+        P.pause = utils.Now() + P.PAUSE;
+        console.log('lizard pictures: three failures in a row, the next try in two minutes');
+        P.wake(P.PAUSE);
+    } else {
+        if (!(state === 'net' && conn)) P.fails = 0;
+        // (in the background there is no hurry: a second between two names, whichever servers they go to)
+        window.SetTimeout(function () { P.next(); }, state === 'net' ? 1500 : (job.bg ? 1000 : 50));
+    }
+    // (a failure is written down at once: the file is where one looks for the reason; the rest a little later,
+    // so the file - which names the whole library in the end - is not written after every name)
+    if (state === 'net' && why && !quiet) P.save();
+    else if (!P.saveTimer) {
+        P.saveTimer = window.SetTimeout(function () {
+            P.saveTimer = 0;
+            P.save();
+        }, 20000);
+    }
+};
+
+// ---------------------------------------------------------------- the whole library, in the background
+
+// What to ask about next when no tile waits: a job, 'more' (still looking: ask again in a moment) or null.
+LIB.Pics.cursor = function () {
+    var P = this;
+    if (!P.cur || P.cur.gen !== LIB.gen) {
+        P.cur = { gen: LIB.gen, artist: 0, label: 0, album: 0, turn: 0, endartist: 0, endlabel: 0, endalbum: 0 };
+        P.coverQ = [];
+    }
+    return P.cur;
+};
+LIB.Pics.crawl = function () {
+    var P = this, C = P.cfg(), kinds = ['artist', 'album', 'label'], more = false, n, kind, job;
+    if (!C.on || C.bg === false || !LIB.ready || utils.Now() < P.pause) return null;
+    var cur = P.cursor();
+    for (n = 0; n < kinds.length; n++) {
+        kind = kinds[(cur.turn + n) % kinds.length];
+        if (!P.canDo(kind)) continue;
+        job = kind === 'album' ? P.nextCover() : P.nextName(kind);
+        if (job === 'more') more = true;
+        else if (job) {
+            cur.turn = (cur.turn + n + 1) % kinds.length;
+            return job;
+        }
+    }
+    return more ? 'more' : null;
+};
+// A list was gone through to its end: once more a quarter of an hour later (what failed is due after an hour).
+LIB.Pics.again = function (kind, length) {
+    var cur = this.cur, now = utils.Now();
+    if (cur[kind] < length) return true;
+    if (!cur['end' + kind]) cur['end' + kind] = now;
+    if (now - cur['end' + kind] < 900) return false;
+    cur['end' + kind] = 0;
+    cur[kind] = 0;
+    return length > 0;
+};
+// The next artist / label without a picture that is due. Only so many names are looked at in one go.
+LIB.Pics.nextName = function (kind) {
+    var P = this, cur = P.cur, list = kind === 'artist' ? LIB.artists : LIB.labels, n = 0, i, ref, job, base, there;
+    if (!P.again(kind, list.length)) return null;
+    while (cur[kind] < list.length && n++ < 150) {
+        ref = list[cur[kind]++];
+        job = P.eligible(kind, ref);
+        if (!job) continue;
+        // a picture that is there (put there by hand, or fetched before the notes were lost) is noted and left
+        base = LIB.picBase(kind, ref.name);
+        there = false;
+        for (i = 0; i < LIB.PIC_EXT.length && !there; i++) there = utils.IsFile(base + LIB.PIC_EXT[i]);
+        if (there) {
+            P.known[job.id] = { s: 'ok', t: utils.Now() };
+            P.unsaved++;
+            continue;
+        }
+        return job;
+    }
+    return cur[kind] < list.length ? 'more' : null;
+};
+
+// ---------------------------------------------------------------- covers for albums that have none
+
+// The name of an album for its fetched cover (the same as LZ.Art.coverId works out from a track).
+LIB.Pics.coverId = function (a) {
+    return LZ.hash(LZ.lower(a.key.split('\n')[0] + '|' + a.album));
+};
+// Albums that are known to have a cover of their own: { name: day it was seen } (data\covers.json).
+LIB.Pics.hasSet = function () {
+    if (!this.has) this.has = LZ.readJSON(LZ.dataDir + 'covers.json', {}) || {};
+    return this.has;
+};
+LIB.Pics.saveHas = function () {
+    if (this.has && this.hasNew) LZ.writeJSON(LZ.dataDir + 'covers.json', this.has);
+    this.hasNew = 0;
+};
+// One album at a time, foobar2000 is asked whether it has a cover. Those without one wait in coverQ.
+LIB.Pics.probeTick = function () {
+    var P = this, C = P.cfg(), today = Math.floor(utils.Now() / 86400), n = 0;
+    if (!C.on || C.bg === false || !LIB.ready || P.probeBusy || P.coverQ.length >= 10 || !P.canDo('album') || utils.Now() < P.pause) return;
+    var cur = P.cursor(), has = P.hasSet();
+    if (!P.again('album', LIB.albums.length)) {
+        P.saveHas();
+        return;
+    }
+    while (cur.album < LIB.albums.length && n++ < 400) {
+        var ai = cur.album++, a = LIB.albums[ai];
+        if (!a.album || a.album === '?' || !a.artist || a.artist === '?') continue;
+        var h = P.coverId(a);
+        if ((has[h] && today - has[h] < 30) || !P.due('album|' + h)) continue;
+        var handle = LIB.item(a, 0), asked = LZ.Art.probe(handle, (function (ai2, h2, gen) {
+            return function (yes) { P.probed(ai2, h2, gen, yes); };
+        })(ai, h, cur.gen));
+        if (asked === false) {              // (its picture is being read: the next round will ask)
+            handle.Dispose();
+            continue;
+        }
+        P.probeBusy = { album: asked, handle: handle, timer: window.SetTimeout(function () {
+            // no answer for a whole minute: the album is left for the next round
+            LZ.Art.unprobe(asked);
+            P.probeEnd();
+        }, 60000) };
+        return;
+    }
+};
+LIB.Pics.probed = function (ai, h, gen, yes) {
+    var P = this, a = LIB.albums[ai];
+    P.probeEnd();
+    if (!P.cur || P.cur.gen !== gen || !a) return;
+    if (yes) {
+        P.hasSet()[h] = Math.floor(utils.Now() / 86400);
+        if (++P.hasNew >= 300) P.saveHas();
+        return;
+    }
+    P.coverQ.push({ ai: ai, key: a.key, h: h });
+    P.next();
+};
+LIB.Pics.probeEnd = function () {
+    var b = this.probeBusy;
+    this.probeBusy = null;
+    if (!b) return;
+    window.ClearTimeout(b.timer);
+    b.handle.Dispose();
+};
+// The next album without a cover, as something to ask about.
+LIB.Pics.nextCover = function () {
+    var P = this, q, a, handle, ids, i, arts = [], seen = {};
+    while (P.coverQ.length) {
+        q = P.coverQ.shift();
+        a = LIB.albums[q.ai];
+        if (!a || a.key !== q.key || !P.due('album|' + q.h)) continue;
+        handle = LIB.item(a, 0);
+        ids = String(LZ.tf('[%musicbrainz_albumid%]|[$meta(musicbrainz album id)]\t[%musicbrainz_releasegroupid%]|[$meta(musicbrainz release group id)]').EvalWithMetadb(handle)).split('\t');
+        var uuid = function (t) { return ((t || '').match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i) || [''])[0].toLowerCase(); };
+        var file = LZ.Art.coverFile(handle);
+        handle.Dispose();
+        // (the folders of its discs: each has a "no picture" note of its own in the art cache)
+        for (i = 0; i < (a.discs ? a.discs.length : 1); i++) {
+            handle = LIB.item(a, a.discs ? a.discs[i].from : 0);
+            var art = LZ.hash(LZ.Art.album(handle));
+            handle.Dispose();
+            if (!seen[art]) arts.push(art);
+            seen[art] = true;
+        }
+        return { id: 'album|' + q.h, kind: 'album', key: a.key, name: a.artist + ' - ' + a.album, album: a.album, artist: a.various ? 'Various Artists' : a.artist, various: !!a.various,
+            base: file.replace(/\.jpg$/, ''), arts: arts, rel: uuid(ids[0]), rg: uuid(ids[1]), hasDiscogs: true };
+    }
+    return null;
+};
+// The steps for one album: the release and the release group the tags name, else a search; Discogs last.
+LIB.Pics.cover = function (job) {
+    var P = this;
+    if (utils.IsFile(job.base + '.jpg')) {
+        P.done('ok');
+        return;
+    }
+    utils.CreateFolder(LZ.dataDir + 'covers');
+    job.steps = [];
+    if (job.rel) job.steps.push(['caa', 'release/' + job.rel]);
+    if (job.rg) job.steps.push(['caa', 'release-group/' + job.rg]);
+    if (!job.rel && !job.rg) job.steps.push(['search']);
+    job.steps.push(['discogs']);
+    P.coverSource(job);
+};
+LIB.Pics.coverSource = function (job) {
+    var P = this, step, token = P.token();
+    while ((step = job.steps.shift())) {
+        if (step[0] === 'discogs') {
+            if (!token) continue;
+            if (P.isOff('discogs')) {
+                job.left = Math.max(job.left || 0, P.off.discogs);
+                continue;
+            }
+            P.coverDiscogs(job, token);
+            return;
+        }
+        // (the search only leads to the Cover Art Archive)
+        if (P.isOff('caa')) {
+            job.left = Math.max(job.left || 0, P.off.caa);
+            continue;
+        }
+        if (step[0] === 'search') P.coverSearch(job);
+        else P.caa(job, step[1]);
+        return;
+    }
+    P.end(job);
+};
+// What the Cover Art Archive has for a release or a release group: the front picture, 500 pixels wide.
+LIB.Pics.caa = function (job, what) {
+    var P = this;
+    P.get('https://coverartarchive.org/' + what, false, function (o) {
+        var list = (o && o.images) || [], url = '', i, t;
+        for (i = 0; i < list.length && !url; i++) {
+            if (!list[i].front) continue;
+            t = list[i].thumbnails || {};
+            url = t['500'] || t.large || list[i].image || '';
+        }
+        if (url) P.fetch(job, String(url).replace(/^http:/i, 'https:'));
+        else P.coverSource(job);
+    });
+};
+LIB.Pics.lucene = function (text) {
+    return String(text).replace(/([+\-&|!(){}\[\]^"~*?:\\\/])/g, '\\$1');
+};
+// No ids in the tags: MusicBrainz is searched by title and artist. Only a release group with the same
+// title, the same artist and a full score counts - a wrong cover is worse than none.
+LIB.Pics.coverSearch = function (job) {
+    var P = this, q = 'releasegroup:"' + P.lucene(job.album) + '" AND artist:"' + P.lucene(job.artist) + '"';
+    P.get(P.MB + 'release-group?query=' + encodeURIComponent(q) + '&limit=5&fmt=json', true, function (o) {
+        var list = (o && o['release-groups']) || [], id = '', want = LZ.lower(job.album), who = LZ.lower(job.artist), i, j;
+        for (i = 0; i < list.length && !id; i++) {
+            if (parseInt(list[i].score, 10) < 95 || LZ.lower(list[i].title || '') !== want) continue;
+            var credit = list[i]['artist-credit'] || [], all = '', hit = false;
+            for (j = 0; j < credit.length; j++) {
+                var nm = credit[j].name || (credit[j].artist && credit[j].artist.name) || '';
+                all += nm + (credit[j].joinphrase || '');
+                if (LZ.lower(nm) === who) hit = true;
+            }
+            if (hit || LZ.lower(all) === who) id = list[i].id;
+        }
+        if (id) job.steps.unshift(['caa', 'release-group/' + id]);
+        P.coverSource(job);
+    });
+};
+// Discogs: its search by title and artist; a result counts when it carries both.
+LIB.Pics.coverDiscogs = function (job, token) {
+    var P = this, url = 'https://api.discogs.com/database/search?type=release&per_page=5&release_title=' + encodeURIComponent(job.album);
+    if (!job.various) url += '&artist=' + encodeURIComponent(job.artist);
+    P.get(url + '&token=' + encodeURIComponent(token), false, function (o, status) {
+        if (status === 401 || status === 403) {
+            P.badToken = token;
+            utils.ShowPopupMessage(LZ.t('pics.badToken'), 'lizard');
+        } else job.asked = true;
+        var list = (o && o.results) || [], pic = '', want = LZ.lower(job.album), who = LZ.lower(job.artist), i;
+        for (i = 0; i < list.length && !pic; i++) {
+            // "Artist - Title", the artist sometimes with a number: "Artist (2) - Title"
+            var t = LZ.lower(list[i].title || ''), at = t.lastIndexOf(' - ' + want), img = list[i].cover_image || '';
+            if (at < 0 || at + 3 + want.length !== t.length || !img || /spacer\.gif/i.test(img)) continue;
+            // (a compilation is "Various" at Discogs: a title alone would match any record of that name)
+            var by = t.slice(0, at).replace(/ \(\d+\)$/, '');
+            if (job.various ? /^various/.test(by) : by === who) pic = img;
+        }
+        if (pic) P.fetch(job, pic);
+        else P.coverSource(job);
+    });
+};
+// A cover was saved: the notes "this album has no picture" go, here and in the other panels.
+LIB.Pics.coverCame = function (job) {
+    var none = LZ.Art.noneSet(), i;
+    for (i = 0; i < job.arts.length; i++) delete none[job.arts[i]];
+    utils.CreateFolder(LZ.Art.dir);
+    LZ.writeJSON(LZ.Art.dir + 'none.json', none);
+    LZ.Art.forget();
+    LZ.notify('covers');
+    LZ.emit('art');
+    window.Repaint();
+};
+// Every quarter of a minute: is there something to do in the background?
+LIB.Pics.beat = function () {
+    var P = this, C = P.cfg(), on = C.on && C.bg !== false;
+    if (on && !P.probeTimer) P.probeTimer = window.SetInterval(function () { P.probeTick(); }, 300);
+    if (!on && P.probeTimer) {
+        window.ClearInterval(P.probeTimer);
+        P.probeTimer = 0;
+    }
+    if (on && !P.job) P.next();
+};
+window.SetInterval(function () { LIB.Pics.beat(); }, 15000);
+window.SetTimeout(function () { LIB.Pics.beat(); }, 4000);
+function on_download_file_done(path, success, error_text) {
+    LIB.Pics.arrived(path, success, error_text);
+}
+LZ.on('unload', function () {
+    LIB.Pics.save();
+    LIB.Pics.saveHas();
+});
+
 LIB.paintTile = function (gr, it, x, y, w) {
     var c = LZ.c, s = LZ.s, ref = it.ref;
     var tw = Math.floor((w - it.gap * (it.cols - 1)) / it.cols), tx = x + it.col * (tw + it.gap), id = it.type + ref.key;
     var hov = LIB.hit.hover === id, top = Math.max(y, LIB.viewTop), bottom = Math.min(y + it.h, LIB.viewBottom);
     if (bottom > top) LIB.hit.add(id, tx, top, tw, bottom - top, { click: function () {
         if (it.type === 'artist') LIB.open('artists', ref.name);
+        else if (it.type === 'imprint') LIB.open('labels', '', '', '', '', ref.name);
         else if (it.type === 'genre') LIB.open('genres', '', ref.name);
         else LIB.open('releases', '', '', ref.key);
     } });
 
-    if (it.type === 'artist') {
-        // round portrait cut from the cover of the artist's newest album
+    if (it.type === 'artist' || it.type === 'imprint') {
+        // round portrait cut from the cover of the newest album of the artist (or of the record label)
         var d = s(112), r = d / 2, ix = tx + Math.round((tw - d) / 2), iy = y + s(28), ccx = ix + r, ccy = iy + r;
-        var img = LIB.cover(ref.albums[ref.albums.length - 1], 112);
-        if (img) {
+        var kind = it.type === 'imprint' ? 'label' : 'artist', pic = LIB.picture(kind, ref), logo = kind === 'label' ? pic : null;
+        if (!pic) LIB.Pics.want(kind, ref);
+        // (a photo of an artist fills the disc; its upper part is kept, where the faces are)
+        var img = logo ? null : (pic || LIB.cover(ref.albums[ref.albums.length - 1], 112)), high = pic && !logo ? 0.25 : 0.5;
+        if (logo) {
+            // a logo is shown whole, on a white disc (most logos are drawn for a light ground)
+            var lm = Math.max(logo.Width, logo.Height, 1), side = d * 0.66, lw = logo.Width * side / lm, lh = logo.Height * side / lm;
+            gr.FillEllipse(ccx, ccy, r, r, LZ.hex('#ffffff'));
+            gr.DrawImage(logo, ccx - lw / 2, ccy - lh / 2, lw, lh, 0, 0, logo.Width, logo.Height);
+        } else if (img) {
             var iw = img.Width, ih = img.Height, m = Math.min(iw, ih);
-            gr.DrawImage(img, ix, iy, d, d, (iw - m) / 2, (ih - m) / 2, m, m);
+            gr.DrawImage(img, ix, iy, d, d, (iw - m) / 2, (ih - m) * high, m, m);
             // the corners of the square picture are covered by a ring in the background colour
             var ring = r * 0.42 + s(2);
             gr.DrawEllipse(ccx, ccy, r + ring / 2, r + ring / 2, ring, c.inset);
@@ -2333,7 +3498,7 @@ function on_paint(gr) {
     for (i = 0; i < LIB.TYPES.length; i++) if (LIB.TYPES[i][0] === st.type) typeName = LIB.TYPES[i][1];
     var viewName = LZ.t(st.view === 'playing' ? 'nav.nowPlaying' : (st.view === 'album' ? 'nav.albums' : (st.view === 'plist' ? 'nav.playlists' : 'nav.' + st.view)));
     var pageIdx = st.view === 'album' ? LIB.pageAlbum(st) : -1;
-    var what = st.artist || st.genre || typeName || (pageIdx >= 0 ? LIB.albums[pageIdx].album || LZ.t('lib.noAlbum') : '');
+    var what = st.artist || st.genre || st.label || typeName || (pageIdx >= 0 ? LIB.albums[pageIdx].album || LZ.t('lib.noAlbum') : '');
     if (st.view === 'plist') what = LIB.PL ? LIB.PL.name : (plman.FindByGUID(st.playlist) >= 0 ? plman.GetPlaylistName(plman.FindByGUID(st.playlist)) : '');
     var drilled = !!what;
     var title = viewName;
@@ -2347,9 +3512,9 @@ function on_paint(gr) {
         LZ.text(gr, what, LZ.F.strong, c.strong, x0 + s(40) + bw, y0, cw * 0.5, hh, 0);
         LIB.hit.add('back', x0 + s(30), y0 + s(6), bw, hh - s(12), { click: LIB.back, tip: LZ.t('lib.back') });
     }
-    // right side of the header: the Sort button (Albums only) and, left of it, the filter and counts
+    // right side of the header: the Sort button (Albums, and the albums of one label) and, left of it, the filter and counts
     var rightEdge = x0 + cw - s(14), sortRight = 0;
-    if (st.view === 'albums' && LIB.ready) {
+    if ((st.view === 'albums' || (st.view === 'labels' && st.label)) && LIB.ready) {
         var sl = LZ.t('lib.sort'), sw = Math.ceil(LZ.width(sl, LZ.F.small)) + s(40), sx = rightEdge - sw, shov = LIB.hit.hover === 'sort' || LIB.sortOpen;
         LZ.rrect(gr, sx, y0 + s(6), sw, hh - s(12), s(7), shov ? c.hover : c.raise, c.border);
         LZ.text(gr, sl, LZ.F.small, shov ? c.strong : c.text, sx + s(12), y0 + s(6), sw - s(34), hh - s(12), 0);
@@ -2373,12 +3538,18 @@ function on_paint(gr) {
     LIB.viewTop = by;
     LIB.viewBottom = by + bh;
     LIB.bodyH = bh;
-    LIB.scroll = LZ.clamp(LIB.scroll, 0, Math.max(0, LIB.total - bh));
+    var most = Math.max(0, LIB.total - bh);
+    if (LIB.wish !== null) {
+        // the place where this list was left: reached once the list has loaded that far
+        LIB.scroll = Math.min(LIB.wish, most);
+        if (most >= LIB.wish || (LIB.ready && !LIB.specJob && LIB.items.length)) LIB.wish = null;
+    }
+    LIB.scroll = LZ.clamp(LIB.scroll, 0, most);
     if (!LIB.items.length) {
         var msg = !LIB.ready ? LZ.t('lib.loading', pct)
             : (LIB.specJob ? LZ.t('lib.loading', LIB.specJob.total ? Math.round(LIB.specJob.pos * 100 / LIB.specJob.total) : 0)
             : (st.view === 'playing' ? LZ.t(fb.IsPlaying ? 'lib.notInLibrary' : 'np.notPlaying')
-                : (LIB.filter ? LZ.t('search.nothing') : LZ.t(!fb.IsLibraryEnabled() ? 'lib.noLibrary' : (LIB.SPECIAL[st.view] || st.view === 'plist' ? 'lib.none.' + st.view : 'lib.empty')))));
+                : (LIB.filter ? LZ.t('search.nothing') : LZ.t(!fb.IsLibraryEnabled() ? 'lib.noLibrary' : (LIB.SPECIAL[st.view] || st.view === 'plist' || st.view === 'labels' ? 'lib.none.' + st.view : 'lib.empty')))));
         // files held over a playlist that shows no cards (it is empty): the whole body takes them
         if (LIB.plDrop) LZ.rrect(gr, bx, by, bw2, Math.max(s(60), bh - s(6)), s(8), c.greenBg, c.greenBd);
         LZ.text(gr, LIB.plDrop ? LZ.t('pl.dropHere') : msg, LZ.F.body, LIB.plDrop ? c.greenTx : c.muted, bx + (LIB.plDrop ? s(16) : 0), by + (LIB.plDrop ? s(8) : 0), bw2 - s(32), s(40), 0);
@@ -2434,7 +3605,52 @@ function on_paint(gr) {
 
 // ---------------------------------------------------------------- mouse and keys
 
+// Where each list was left (how far it was scrolled) is kept on disk too: a list is found where it was left
+// also after another layout was on screen and after a new start of foobar2000. The 300 lists used last.
+LIB.PLACES = LZ.dataDir + 'places.json';
+LIB.wish = null;
+LIB.placeOrder = [];
+LIB.placesSaved = '';
+LIB.placesTimer = 0;
+LIB.place = function (key, v) {
+    var at = LIB.placeOrder.indexOf(key);
+    if (at >= 0) LIB.placeOrder.splice(at, 1);
+    LIB.placeOrder.push(key);
+    LIB.remember[key] = Math.max(0, Math.round(v) || 0);
+    while (LIB.placeOrder.length > 300) delete LIB.remember[LIB.placeOrder.shift()];
+};
+LIB.loadPlaces = function () {
+    var p = LZ.readJSON(LIB.PLACES, null), list = p && p.list && p.list.length ? p.list : [];
+    for (var i = 0; i < list.length; i++) if (list[i] && typeof list[i][0] === 'string') LIB.place(list[i][0], list[i][1]);
+};
+LIB.savePlaces = function () {
+    var list = [], i, text;
+    if (LIB.placesTimer) window.ClearTimeout(LIB.placesTimer);
+    LIB.placesTimer = 0;
+    // (a list that is still on its way to the place it was left at keeps that place)
+    if (LIB.stateKey) LIB.place(LIB.stateKey, LIB.wish !== null ? LIB.wish : LIB.scroll);
+    for (i = 0; i < LIB.placeOrder.length; i++) list.push([LIB.placeOrder[i], LIB.remember[LIB.placeOrder[i]]]);
+    text = JSON.stringify(list);
+    if (text === LIB.placesSaved) return;
+    LIB.placesSaved = text;
+    LZ.writeJSON(LIB.PLACES, { list: list });
+};
+// (written a moment after the last move, and when the panel closes)
+LIB.placesLater = function () {
+    if (LIB.placesTimer) window.ClearTimeout(LIB.placesTimer);
+    LIB.placesTimer = window.SetTimeout(function () {
+        LIB.placesTimer = 0;
+        LIB.savePlaces();
+    }, 3000);
+};
+LIB.loadPlaces();
+// (every scrolling by hand comes through here: wheel, scrollbar, keys)
+LIB.followAsk = false;
+LIB.touched = 0;
 LIB.scrollTo = function (v) {
+    LIB.touched = utils.Now();
+    LIB.wish = null;
+    LIB.placesLater();
     var max = Math.max(0, LIB.total - (LIB.bodyH || 0));
     v = LZ.clamp(v, 0, max);
     if (v !== LIB.scroll) {
@@ -2591,8 +3807,21 @@ function on_playback_order_changed() {
 }
 
 function on_playback_new_track() {
-    // "Now playing" follows the music: another album may be the one to show now
-    if (LIB.state().view === 'playing') LIB.build();
+    // "Now playing" follows the music: another album may be the one to show now, and the row of the new track
+    // is brought into view - unless the list was scrolled by hand a moment ago (whoever did is reading it)
+    if (LIB.state().view === 'playing') {
+        LIB.build();
+        // (another album: its page begins at the top, wherever the page of the album before was left)
+        var pai = LIB.pageAlbum(LIB.state()), pkey = pai === -1 || !LIB.albums[pai] ? '' : LIB.albums[pai].key;
+        if (pkey !== LIB.playKey) {
+            LIB.playKey = pkey;
+            LIB.wish = null;
+            LIB.scroll = 0;
+            LIB.followAsk = true;
+        } else if (!LIB.drag && utils.Now() - LIB.touched >= 8) {
+            LIB.followAsk = true;
+        }
+    }
     window.Repaint();
 }
 
@@ -2626,6 +3855,7 @@ function on_library_items_changed(handle_list, fromhook) {
     }
     // plays / rating changed: the track rows on screen are read again
     LIB.rows = {};
+    LIB.rel = {};
     LIB.rowOrder = [];
     LIB.specStale();
     window.Repaint();
@@ -2637,7 +3867,8 @@ LZ.on('art', function () {
 
 LZ.on('config', function (keys) {
     // only what changes the list makes it anew; the rest is a repaint
-    if (LZ.touches(keys, ['lib', 'libSort', 'language'])) LIB.build();
+    if (LZ.touches(keys, ['lib', 'libSort', 'labelSort', 'language'])) LIB.build();
+    if (LZ.touches(keys, ['pics'])) LIB.Pics.beat();
     window.Repaint();
 });
 
@@ -2654,19 +3885,28 @@ LZ.typing = function () {
 };
 
 LZ.on('unload', function () {
+    LIB.savePlaces();
     if (LIB.job) LIB.job.all.Dispose();
     if (LIB.all) LIB.all.Dispose();
 });
 
 LZ.inLibrary = true;
 LZ.notify('libHere');
+// A new start of foobar2000 opens "Now playing" (startView: 'last' in the settings keeps the view that was open);
+// the other lists are found where they were left.
+if (LZ.cfg.startView !== 'last' && LZ.freshStart() && LIB.state().view !== 'playing') {
+    LZ.cfg.lib = { view: 'playing', artist: '', genre: '', type: '', typeName: '' };
+    LZ.cfg.side = '';
+    LZ.cfg.place = 'lib';
+    LZ.cfg.npCollapsed = true;
+    LZ.saveCfg();
+}
 LIB.scan();
 // The kept list is trusted while foobar2000 runs (changes are reported). After a
 // fresh start of foobar2000 it is read again once, on the side, in case tags were
 // edited while lizard was not looking.
 (function () {
-    var sw = LZ.readJSON(LZ.dataDir + 'switch.json', null);
-    if (sw && utils.Now() - sw.ts <= 10) return;
+    if (!LZ.freshStart()) return;
     window.SetTimeout(function () {
         if (LIB.fromIndex && !LIB.job) LIB.scan(true);
     }, 20000);

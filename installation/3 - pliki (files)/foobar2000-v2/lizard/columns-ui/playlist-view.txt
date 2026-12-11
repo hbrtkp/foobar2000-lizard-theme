@@ -1,4 +1,4 @@
-lizard 1.0.0 - Columns UI playlist view settings
+lizard 1.1.0 - Columns UI playlist view settings
 =================================================
 The ready-made layout (lizard.fcl) sets all of this for you. Use this file only
 when you configure Columns UI by hand: Preferences > Display > Columns UI >

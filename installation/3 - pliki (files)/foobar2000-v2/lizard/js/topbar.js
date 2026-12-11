@@ -391,7 +391,7 @@ TB.runSearch = function () {
 };
 
 TB.commands = function () {
-    var views = ['albums', 'artists', 'genres', 'releases', 'folders', 'recent', 'top', 'history', 'loved'], out = [], i;
+    var views = ['albums', 'artists', 'labels', 'genres', 'releases', 'folders', 'recent', 'top', 'history', 'loved'], out = [], i;
     out.push({ title: LZ.t(LZ.isDark() ? 'cmd.light' : 'cmd.dark'), sub: LZ.t('cmd.view'), icon: LZ.isDark() ? 'sun' : 'moon', run: function () { TB.setMode(!LZ.isDark()); } });
     out.push({ title: LZ.t('nav.statistics'), sub: LZ.t('cmd.view'), icon: 'chart', run: function () { if (!TB.stats) LZ.switchLayout(LZ.cfg.layoutStats); } });
     for (i = 0; i < views.length; i++) {

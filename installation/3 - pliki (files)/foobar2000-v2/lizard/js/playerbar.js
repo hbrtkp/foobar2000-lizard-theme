@@ -1017,7 +1017,6 @@ function on_paint(gr) {
 //            is switched on, so the album ends without a note of the next one.
 PB.Sleep = {
     CHOICES: [15, 30, 45, 60, 90, 120],
-    ALBUM_KEY: '$directory_path(%path%)|%album%',
     timer: 0,
     shown: '',
     setSac: false,
@@ -1108,7 +1107,7 @@ PB.Sleep = {
             at = 0;                             // repeat: the list starts again
         }
         var items = plman.GetPlaylistItems(loc.PlaylistIndex), h = items.GetItem(at);
-        var key = LZ.tf(this.ALBUM_KEY).EvalWithMetadb(h);
+        var key = LZ.albumId(h);
         h.Dispose();
         items.Dispose();
         return key;
@@ -1129,7 +1128,7 @@ PB.Sleep = {
         if (!np) return;
         var next = this.nextAlbum();
         if (next === undefined) return;
-        var last = next !== LZ.tf(this.ALBUM_KEY).EvalWithMetadb(np);
+        var last = next !== LZ.albumId(np);
         if (last && !fb.StopAfterCurrent) {
             fb.StopAfterCurrent = true;
             this.setSac = true;

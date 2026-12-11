@@ -8,6 +8,9 @@ var NAV = {
     w: 0,
     h: 0,
     scroll: 0,
+    navScroll: 0,           // how far the block above Insights is scrolled (a window too low for it)
+    navMax: 0,
+    wheelY: 0,
     listTop: 0,
     listH: 0,
     rowH: 0,
@@ -245,8 +248,14 @@ NAV.ensureVisible = function (idx) {
 };
 
 // Numbers for the badges. They come from the last statistics scan or from the
-// library browser, whichever is newer, and are shown only while they still match
-// the size of the library; otherwise just the live track count is shown.
+// library browser, whichever is newer. When the library changes, the browser counts
+// again and says so; until then - and in a layout without the browser - the numbers
+// of before stay next to the live number of tracks: a few tracks more or less do not
+// make them wrong enough to hide. Only when the library has become a different one
+// (more than 2 % of its tracks, and more than 50) just the track count is shown.
+NAV.near = function (a, b) {
+    return Math.abs(a - b) <= Math.max(50, Math.max(a, b) * 0.02);
+};
 NAV.loadLibCache = function () {
     var lc = LZ.readJSON(LZ.dataDir + 'library.json', null), cnt = LZ.readJSON(LZ.dataDir + 'libcounts.json', null);
     if (cnt && (!lc || cnt.ts > lc.ts)) {
@@ -256,10 +265,12 @@ NAV.loadLibCache = function () {
     // Albums, artists and genres are counted the way the browser shows them (an album is
     // a folder, an artist is the artist of an album) - also when the statistics scan, which
     // counts by tags, is the newer one: the badge says how many the view next to it lists.
-    if (cnt && lc && cnt.tracks === lc.tracks) {
+    if (cnt && lc && NAV.near(cnt.tracks, lc.tracks)) {
         lc.albums = cnt.albums;
         lc.artists = cnt.artists;
         lc.genreCount = cnt.genreCount;
+        lc.labels = cnt.labels;
+        lc.types = cnt.types;
     }
     // Counting the library means fetching every track, so it is not done while the
     // panel starts: the saved numbers are shown at once and checked a moment later.
@@ -269,8 +280,12 @@ NAV.loadLibCache = function () {
         live = all.Count;
         all.Dispose();
     }
-    if (lc && live >= 0 && lc.tracks !== live) lc = { tracks: live, stale: true, recent: 0 };
-    else if (!lc && live >= 0) lc = { tracks: live, stale: true, recent: 0 };
+    if (lc && live >= 0 && lc.tracks !== live) {
+        if (lc.albums !== undefined && NAV.near(lc.tracks, live)) lc.tracks = live;
+        else lc = { tracks: live, stale: true, recent: 0 };
+    } else if (!lc && live >= 0) {
+        lc = { tracks: live, stale: true, recent: 0 };
+    }
     NAV.libCache = lc;
 };
 
@@ -371,7 +386,7 @@ NAV.paintRail = function (gr) {
     y += NAV.railItem(gr, 'loved', 'heart', LZ.t('nav.loved'), x, y, iw, LZ.cfg.side === 'loved', function () { NAV.side('loved'); });
     gr.DrawLine(x + s(8), y + 0.5, x + iw - s(8), y + 0.5, 1, c.borderSoft);
     y += s(6);
-    var views = ['albums', 'artists', 'genres', 'releases', 'folders', 'recent', 'top'];
+    var views = ['albums', 'artists', 'labels', 'genres', 'releases', 'folders', 'recent', 'top'];
     for (var v = 0; v < views.length; v++) {
         y += NAV.railItem(gr, views[v], LZ.VIEWS[views[v]].icon, LZ.t('nav.' + views[v]), x, y, iw, NAV.viewActive(views[v], browsing),
             (function (k) { return function () { NAV.openView(k); }; })(views[v]));
@@ -412,6 +427,13 @@ function on_paint(gr) {
     var ix = ox + s(8), iy = oy + hh + s(8), icw = ow - s(16), ich = oh - hh - s(16);
     LZ.rrect(gr, ix, iy, icw, ich, s(8), c.panel, c.border);
     var x = ix + s(6), iw = icw - s(12), y = iy + s(6);
+    // Insights keep their place at the bottom. Everything above them is one block; in a window too low to
+    // hold it the block scrolls (mouse wheel) instead of running into Insights.
+    var bottomH = s(34) + s(40) + s(4);
+    var by = iy + ich - s(6) - bottomH;
+    var blockTop = y, hits0 = NAV.hit.items.length;
+    gr.PushLayer(ix + 1, iy + 1, icw - 2, Math.max(1, by - s(3) - iy - 1));
+    y -= NAV.navScroll;
     var ap = plman.ActivePlaylist, bIdx = LZ.browseIndex();
     var browsing = !NAV.away && ap >= 0 && ap === bIdx;
     var playing = plman.PlayingPlaylist;
@@ -425,13 +447,15 @@ function on_paint(gr) {
     y += s(4);
     y += NAV.section(gr, LZ.t('nav.library'), x, y, iw);
     var lc = NAV.libCache;
-    var views = ['albums', 'artists', 'genres', 'releases', 'folders', 'recent', 'top'];
+    var views = ['albums', 'artists', 'labels', 'genres', 'releases', 'folders', 'recent', 'top'];
     for (var v = 0; v < views.length; v++) {
         var key = views[v], badges = null;
         if (lc) {
             if (key === 'albums') badges = lc.stale ? [[LZ.num(lc.tracks), 'y']] : [[LZ.num(lc.tracks), 'y'], [LZ.num(lc.albums), 'g']];
             else if (key === 'artists' && !lc.stale) badges = [[LZ.num(lc.artists), 'n']];
             else if (key === 'genres' && !lc.stale) badges = [[LZ.num(lc.genreCount), 'n']];
+            else if (key === 'labels' && !lc.stale && lc.labels !== undefined) badges = [[LZ.num(lc.labels), 'n']];
+            else if (key === 'releases' && !lc.stale && lc.types !== undefined) badges = [[LZ.num(lc.types), 'n']];
             else if (key === 'recent' && lc.recent) badges = [[LZ.num(lc.recent), 'g']];
         }
         y += NAV.item(gr, key, LZ.VIEWS[key].icon, LZ.t('nav.' + key), x, y, iw,
@@ -439,9 +463,6 @@ function on_paint(gr) {
     }
 
     // bottom block: Insights
-    var bottomH = s(34) + s(40) + s(4);
-    var by = iy + ich - s(6) - bottomH;
-
     // playlists list (scrollable)
     y += s(4);
     y += NAV.section(gr, LZ.t('nav.playlists'), x, y, iw);
@@ -458,8 +479,15 @@ function on_paint(gr) {
     }
     y += NAV.rowH;
     NAV.listTop = y;
-    NAV.listH = Math.max(0, by - y - s(4));
     var list = NAV.userPlaylists();
+    // (the list of playlists keeps room for three of them; what then does not fit makes the block scroll)
+    var minList = Math.min(list.length, 3) * NAV.rowH;
+    NAV.navMax = Math.max(0, Math.ceil((y + NAV.navScroll - blockTop) + minList + s(4) - (by - blockTop)));
+    if (NAV.navScroll > NAV.navMax) {
+        NAV.navScroll = NAV.navMax;
+        window.Repaint();
+    }
+    NAV.listH = Math.max(minList, by - y - s(4));
     var total = list.length * NAV.rowH;
     NAV.scroll = LZ.clamp(NAV.scroll, 0, Math.max(0, total - NAV.listH));
     gr.PushLayer(x, NAV.listTop, iw, NAV.listH);
@@ -513,6 +541,18 @@ function on_paint(gr) {
     gr.PopLayer();
     LZ.scrollbar(gr, x + iw - s(6), NAV.listTop, NAV.listH, NAV.listH, total, NAV.scroll);
 
+    gr.PopLayer();
+    // what was scrolled out of sight cannot be clicked
+    for (var q = NAV.hit.items.length - 1; q >= hits0; q--) {
+        var hi = NAV.hit.items[q], ht = Math.max(hi.y, iy), hb = Math.min(hi.y + hi.h, by - s(3));
+        if (hb - ht < 2) NAV.hit.items.splice(q, 1);
+        else {
+            hi.y = ht;
+            hi.h = hb - ht;
+        }
+    }
+    if (NAV.navMax > 0) LZ.scrollbar(gr, ix + icw - s(5), iy + s(4), by - iy - s(10), by - iy, by - iy + NAV.navMax, NAV.navScroll);
+
     // Insights
     y = by;
     gr.DrawLine(x, y - s(2) + 0.5, x + iw, y - s(2) + 0.5, 1, c.borderSoft);
@@ -562,6 +602,7 @@ function on_mouse_lbtn_down(x, y) {
 }
 
 function on_mouse_move(x, y) {
+    NAV.wheelY = y;
     if (NAV.drag) {
         NAV.dragMove(y);
         if (NAV.drag.on) return;
@@ -608,7 +649,12 @@ function on_mouse_rbtn_up(x, y) {
 }
 
 function on_mouse_wheel(step) {
-    NAV.scroll -= step * NAV.rowH * 3;
+    // the list of playlists scrolls under the pointer; in a low window the wheel moves the whole sidebar
+    // when the pointer is elsewhere, or when the list has nothing to scroll
+    var listMax = Math.max(0, NAV.userPlaylists().length * NAV.rowH - NAV.listH);
+    var overList = NAV.wheelY >= NAV.listTop && NAV.wheelY <= NAV.listTop + NAV.listH;
+    if (NAV.navMax > 0 && !LZ.cfg.navCollapsed && !(overList && listMax > 0)) NAV.navScroll = LZ.clamp(NAV.navScroll - step * NAV.rowH * 2, 0, NAV.navMax);
+    else NAV.scroll -= step * NAV.rowH * 3;
     window.Repaint();
 }
 
@@ -703,6 +749,13 @@ LZ.on('config', function () {
     NAV.applyWidth();
 });
 
+// A new start of foobar2000 in a layout without the library browser (the playlist, Statistics): "Now playing"
+// is opened as a click on it would (in the layout of the browser the browser does it itself, at once).
+if (LZ.cfg.startView !== 'last' && LZ.freshStart()) {
+    window.SetTimeout(function () {
+        if (LZ.hasLibraryLayout() && !LZ.isLibraryLayout() && !LZ.inLibrary) NAV.nowPlaying();
+    }, 1500);
+}
 NAV.loadLibCache();
 NAV.started = true;
 window.SetTimeout(function () {
