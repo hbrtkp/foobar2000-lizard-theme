@@ -5,7 +5,7 @@
 // JScript Panel 3 supports ECMAScript 5 only - keep this file ES5.
 
 var LZ = {
-    VERSION: '1.1.0',
+    VERSION: '1.1.1',
     AUTHOR: 'Hubert Kapu\u015Bci\u0144ski',
     DONATE: { paypal: 'https://www.paypal.com/paypalme/hbrtkp', buycoffee: 'https://buycoffee.to/hbrtkp' },
     root: fb.ProfilePath + 'lizard\\',
@@ -162,6 +162,7 @@ LZ.DEFAULTS = {
     npWidth: 380,
     libSort: 'artist',           // order of the Albums view: artist | cat | album | year, with "-" for descending
     labelSort: 'artist',         // order of the albums of one record label: the same choice
+    artistSort: 'year',          // order of the albums of one artist (inside Albums / EPs / Singles): year | album | cat, with "-" for descending
     // pictures of artists, logos of labels and missing covers from MusicBrainz / Wikimedia / the Cover Art Archive /
     // Discogs (off until switched on; bg: false in the settings file keeps the fetching to the tiles on screen)
     pics: { on: false, discogs: '' },
@@ -951,10 +952,19 @@ LZ.Input = {
 LZ.Hit = function () {
     this.items = [];
     this.hover = '';
+    this.clip = null;
 };
 
 LZ.Hit.prototype.reset = function () {
     this.items = [];
+    this.clip = null;
+};
+
+// A list that is scrolled is drawn inside a layer, and what it draws beyond the edge is not seen. Its
+// click areas must end there too: between within(top, bottom) and within() no area reaches out of that
+// part - or a row scrolled under the header would take the click meant for a button of the header.
+LZ.Hit.prototype.within = function (top, bottom) {
+    this.clip = top === undefined ? null : [top, bottom];
 };
 
 // opts: { click: fn(x, y), right: fn(x, y), dbl: fn, tip: string, drop: fn(action) }
@@ -965,6 +975,10 @@ LZ.Hit.prototype.add = function (id, x, y, w, h, opts) {
     o.y = y;
     o.w = w;
     o.h = h;
+    if (this.clip) {
+        o.ct = this.clip[0];
+        o.cb = this.clip[1];
+    }
     this.items.push(o);
     return o;
 };
@@ -972,6 +986,7 @@ LZ.Hit.prototype.add = function (id, x, y, w, h, opts) {
 LZ.Hit.prototype.find = function (x, y) {
     for (var i = this.items.length - 1; i >= 0; i--) {
         var r = this.items[i];
+        if (r.ct !== undefined && (y < r.ct || y >= r.cb)) continue;
         if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r;
     }
     return null;
@@ -2839,6 +2854,8 @@ LZ.Queue = {
         q.own = utils.Now();
         this.write(q);
         list.RunContextCommand('Add to playback queue');
+        // (queueing a long list takes a while: foobar2000 tells of it afterwards, and that is still lizard's doing)
+        this.stamp(this.read());
     },
     // The track of a queue entry, looked up in the library by its path.
     handle: function (entry) {

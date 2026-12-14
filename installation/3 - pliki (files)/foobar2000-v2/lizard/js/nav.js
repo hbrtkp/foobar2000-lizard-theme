@@ -247,8 +247,16 @@ NAV.ensureVisible = function (idx) {
     window.Repaint();
 };
 
-// Numbers for the badges. They come from the last statistics scan or from the
-// library browser, whichever is newer. When the library changes, the browser counts
+// Numbers for the badges. Each says how many entries the view next to it lists (Albums: the tracks as well):
+//   Albums    the tracks of the library (asked of foobar2000 a moment after the start) and the albums - an
+//             album is what lies in one folder under one album title
+//   Artists   the artists of those albums (the album artist; else the artist all tracks share; else Various)
+//   Labels    the record labels of those albums (LABEL, else PUBLISHER; albums without one belong to none)
+//   Genres    the genres of those albums (the first genre of the first track; "no genre" is one of them)
+//   Releases  the release types that have at least one album
+//   Recently added  the albums with a track that came into the library in the last four weeks
+// They come from the library browser (libcounts.json), which counts whenever it has read the library; the
+// number of tracks may also come from the last statistics scan when the browser was never on screen. When the library changes, the browser counts
 // again and says so; until then - and in a layout without the browser - the numbers
 // of before stay next to the live number of tracks: a few tracks more or less do not
 // make them wrong enough to hide. Only when the library has become a different one
@@ -272,6 +280,9 @@ NAV.loadLibCache = function () {
         lc.labels = cnt.labels;
         lc.types = cnt.types;
     }
+    // (the statistics count the tracks of the last four weeks, at the time of their last scan: not what the
+    // view lists - only the number of the browser is shown)
+    if (lc) lc.recent = cnt && NAV.near(cnt.tracks, lc.tracks) ? cnt.recent || 0 : 0;
     // Counting the library means fetching every track, so it is not done while the
     // panel starts: the saved numbers are shown at once and checked a moment later.
     var live = -1;

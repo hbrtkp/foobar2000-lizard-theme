@@ -75,8 +75,8 @@ ST.button = function (gr, id, label, icon, x, y, primary, action, tip) {
 // Adds a hit region in content coordinates (already shifted by scroll).
 ST.addHit = function (id, x, y, w, h, opts) {
     if (y + h < ST.bodyTop || y > ST.bodyTop + ST.viewH) return;
-    var top = Math.max(y, ST.bodyTop);
-    ST.hit.add(id, x, top, w, y + h - top, opts);
+    var top = Math.max(y, ST.bodyTop), bottom = Math.min(y + h, ST.bodyTop + ST.viewH);
+    ST.hit.add(id, x, top, w, bottom - top, opts);
 };
 
 // Horizontal bar list: rows = [[label, value]], returns used height.

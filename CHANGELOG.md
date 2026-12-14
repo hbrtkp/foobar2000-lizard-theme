@@ -8,6 +8,23 @@ All notable changes to lizard are written down here. Versions follow MAJOR.MINOR
 
 Each entry says whether the layout has to be imported again.
 
+## 1.1.1 – 2026-12-13
+
+Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).
+
+### Added
+
+- **Sort button in the albums of one artist.** Open an artist in Artists and the Sort button (top right) orders his albums by year, album title or catalogue number, ascending or descending – inside the three groups (albums, EPs, singles). The choice is remembered on its own, apart from the one of Albums and the one of the labels; to begin with the order is the one it was, the oldest first. In the order of the catalogue number the cards show that number. The list of artists itself has no Sort button.
+
+### Fixed
+
+- **The Sort button did not always answer, and neither did the way back.** The click areas of an album card reached beyond the edge of the list: a card that was scrolled partly under the header was still there for the mouse. At such a place a click on Sort – or on the button that leads back from an artist, a label, a genre or a release type – opened or played that album instead; in a library of short cards (singles, EPs) that is a large part of the places a list can be scrolled to. What is scrolled out of the list no longer takes a click.
+- **Tracks appeared in the queue that nobody had queued.** A script cannot read foobar2000's queue, so lizard keeps a list of its own and follows the hints foobar2000 gives ("added", "removed", "a queued track started"). A track started by hand – a double click, Play on an album – gives the same hints as foobar2000's own "Add to playback queue", and was read as such: the tracks that were selected at that moment, often the rest of the album, went on the list. And when foobar2000 emptied its queue on such a start (its default), the list kept what was on it.
+  - A track that is started by hand now queues nothing, and the list is emptied when foobar2000 empties its queue.
+  - The list puts itself right: a track that begins by itself and not from the queue shows that foobar2000's queue is empty, and the list is emptied too. A list that is wrong from an earlier version is right again at the next track.
+  - Queueing a long list through lizard no longer risks being counted twice when foobar2000 is slow to confirm it.
+- **The number next to Recently added** was the number of tracks added in the last four weeks as the statistics scan found it, up to a week ago – not what the view lists, and out of step with the other numbers. It is now the number of albums the view lists (albums with a track that came into the library in the last four weeks), counted by the library browser together with the other numbers. The list of albums kept on disk is made anew once after the update; with a large library that takes a moment in the background.
+
 ## 1.1.0 – 2026-12-11
 
 Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays). The library is read anew once after the update.

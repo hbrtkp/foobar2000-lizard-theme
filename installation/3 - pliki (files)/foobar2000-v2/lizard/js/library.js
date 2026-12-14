@@ -57,8 +57,8 @@ LIB.typeOf = LZ.Release.typeOf;
 // What is read for every track when the library is gone through, and for the rows of an album.
 LIB.SCAN_FIELDS = ['$meta(album artist)', '%album%', '$left(%date%,4)', '$meta(genre,0)', '%length_seconds%', '$directory_path(%path%)',
     LIB.typePattern(), '$if2(%artist%,?)', '%discnumber%', '$if2(%set subtitle%,%discsubtitle%)',
-    '$if2($meta(label,0),$meta(publisher,0))', '%catalognumber%'];
-LIB.SCAN = LIB.SCAN_FIELDS.join('\t') + ' #7';      // also the mark of the list kept on disk: change it and the list is made anew
+    '$if2($meta(label,0),$meta(publisher,0))', '%catalognumber%', '%added%'];
+LIB.SCAN = LIB.SCAN_FIELDS.join('\t') + ' #8';      // also the mark of the list kept on disk: change it and the list is made anew
 LIB.ROW_FIELDS = ['$if(%tracknumber%,$num(%tracknumber%,2),)', '$if2(%title%,%filename%)', '%artist%', '$upper($ext(%path%))', '%__encoding%', '%length%',
     '%path%|%subsong%', '$if2(%jsp3_playcount%,0)', '$if2(%jsp3_rating%,0)', '$meta(genre,0)', '%__bitspersample%', '%samplerate%', '%bitrate%',
     '$info(codec_profile)'];
@@ -129,7 +129,7 @@ LIB.saveIndex = function () {
             discs.push([d.no, d.from, d.count, Math.round(d.secs), clean(d.name).replace(/[\u0001\u0002]/g, ' ')].join('\u0001'));
         }
         lines.push([clean(a.key.split('\n')[0]), clean(a.album), clean(a.aa), clean(a.first), a.mixed ? 1 : 0, clean(a.year), clean(a.genre), a.type,
-            a.start, a.count, Math.round(a.secs), discs.join('\u0002'), clean(a.label || ''), clean(a.cat || '')].join('\t'));
+            a.start, a.count, Math.round(a.secs), discs.join('\u0002'), clean(a.label || ''), clean(a.cat || ''), clean(a.added || '')].join('\t'));
     }
     utils.WriteTextFile(LIB.INDEX, lines.join('\n'));
 };
@@ -164,6 +164,7 @@ LIB.loadIndex = function (all) {
         }
         a.label = f[12] || '';
         a.cat = f[13] || '';
+        a.added = f[14] || '';
         LIB.sealDiscs(a);
         total += a.count;
         albums.push(a);
@@ -332,6 +333,8 @@ LIB.step = function () {
             if (!last.aa && r[0]) last.aa = r[0];
             if (!last.label && r[10] && r[10] !== '?') last.label = LZ.trim(r[10]);
             if (!last.cat && r[11] && r[11] !== '?') last.cat = LZ.trim(r[11]);
+            // when its newest track came into the library ("2026-11-27 21:15:03"; nothing without Playback Statistics)
+            if (r[12] && r[12] > (last.added || '') && /^\d{4}-/.test(r[12])) last.added = r[12];
             // the discs of the album: a new one begins where the disc number or the folder changes
             var dno = parseInt(r[8], 10) || 0, dk = dno + '|' + r[5];
             if (last.dk !== dk) {
@@ -426,10 +429,13 @@ LIB.index = function () {
     // (release types count when they have albums - those are the tiles of the Releases view)
     var typeCount = 0;
     for (i = 0; i < LIB.types.length; i++) if (LIB.types[i].albums.length) typeCount++;
+    // (Recently added lists the albums with a track that came in the last four weeks: counted the same way)
+    var recent = 0, cut = LIB.cutDate(LIB.SPECIAL.recent.days);
+    for (i = 0; i < LIB.albums.length; i++) if (LIB.albums[i].added && LIB.albums[i].added >= cut) recent++;
     if (!was || was.tracks !== LIB.count || was.albums !== LIB.albums.length || was.artists !== LIB.artists.length || was.genreCount !== LIB.genres.length ||
-            was.labels !== LIB.labels.length || was.types !== typeCount) {
+            was.labels !== LIB.labels.length || was.types !== typeCount || was.recent !== recent) {
         LZ.writeJSON(LZ.dataDir + 'libcounts.json', { ts: utils.Now(), tracks: LIB.count, albums: LIB.albums.length, artists: LIB.artists.length, genreCount: LIB.genres.length,
-            labels: LIB.labels.length, types: typeCount });
+            labels: LIB.labels.length, types: typeCount, recent: recent });
         LZ.notify('library');
     }
 };
@@ -675,11 +681,14 @@ LIB.build = function () {
                 }
             }
         }
+        // (each of the three in the order of the Sort button; the oldest first is how they are kept)
+        var asort = LIB.ARTIST_SORTS.indexOf(LZ.cfg.artistSort) < 0 ? 'year' : LZ.cfg.artistSort;
         for (i = 0; i < order.length; i++) {
             if (!groups[order[i]].length) continue;
             items.push({ type: 'label', text: LZ.t('lib.' + order[i]) + '  \u00B7  ' + groups[order[i]].length, y: y, h: s(30) });
             y += s(34);
-            for (var m = 0; m < groups[order[i]].length; m++) card(groups[order[i]][m]);
+            var inOrder = asort === 'year' ? groups[order[i]] : LIB.sortAlbums(groups[order[i]], asort);
+            for (var m = 0; m < inOrder.length; m++) card(inOrder[m]);
         }
     } else {
         var gk = st.view === 'genres' ? LZ.lower(st.genre) : null;
@@ -781,9 +790,17 @@ LIB.back = function () {
 // The Albums view and the albums of one record label can be put in order by artist (the order
 // the albums are kept in), catalogue number, album title or year; "-" at the end means descending.
 LIB.LABEL_SORTS = ['artist', 'artist-', 'cat', 'cat-', 'album', 'album-', 'year', 'year-'];
-// Where the choice of the Sort button is kept for the view that is open (one for Albums, one for labels).
+// The albums of one artist are his own, so there the choice is year, album title or catalogue number
+// (inside the three groups: albums, EPs, singles); the oldest first is the order they are kept in.
+LIB.ARTIST_SORTS = ['year', 'year-', 'album', 'album-', 'cat', 'cat-'];
+// The views with a Sort button: Albums, the albums of one record label, the albums of one artist.
+LIB.sortable = function (st) {
+    return st.view === 'albums' || (st.view === 'labels' && !!st.label) || (st.view === 'artists' && !!st.artist);
+};
+// Where the choice of the Sort button is kept for the view that is open (one for Albums, one for labels, one for artists).
 LIB.sortFor = function () {
     var st = LIB.state();
+    if (st.view === 'artists' && st.artist) return { list: LIB.ARTIST_SORTS, cfg: 'artistSort', pre: 'lib.lsort.', w: 250 };
     return { list: LIB.LABEL_SORTS, cfg: st.view === 'labels' && st.label ? 'labelSort' : 'libSort', pre: 'lib.lsort.', w: 250 };
 };
 // "BED9" before "BED10": runs of digits are compared as numbers.
@@ -1700,16 +1717,17 @@ LIB.dropSpecial = function () {
     LIB.specJob = null;
 };
 
+// The moment so many days ago, written the way foobar2000 writes dates ("2026-11-27 21:15:03").
+LIB.cutDate = function (days) {
+    var d = new Date(new Date().getTime() - days * 86400000);
+    return d.getFullYear() + '-' + LZ.pad2(d.getMonth() + 1) + '-' + LZ.pad2(d.getDate()) + ' ' + LZ.pad2(d.getHours()) + ':' + LZ.pad2(d.getMinutes()) + ':' + LZ.pad2(d.getSeconds());
+};
 LIB.special = function (view) {
     if (LIB.spec[view]) return LIB.spec[view];
     if (!LIB.ready) return null;
     if (LIB.specJob && LIB.specJob.view === view) return null;
     LIB.dropSpecial();
-    var def = LIB.SPECIAL[view], cut = '';
-    if (def.days) {
-        var d = new Date(new Date().getTime() - def.days * 86400000);
-        cut = d.getFullYear() + '-' + LZ.pad2(d.getMonth() + 1) + '-' + LZ.pad2(d.getDate()) + ' ' + LZ.pad2(d.getHours()) + ':' + LZ.pad2(d.getMinutes()) + ':' + LZ.pad2(d.getSeconds());
-    }
+    var def = LIB.SPECIAL[view], cut = def.days ? LIB.cutDate(def.days) : '';
     LIB.specJob = { view: view, def: def, cut: cut, rest: LIB.all.Clone(), total: LIB.all.Count, pos: 0, hits: {}, tracks: [], artists: {}, timer: 0 };
     LIB.specStep();
     return LIB.spec[view] || null;
@@ -2188,7 +2206,7 @@ LIB.paintCard = function (gr, it, x, y, w, nowId) {
     var st0 = LIB.state();
     var R = a.discs ? LIB.release(a) : null, many = R ? '  \u00B7  ' + LZ.discLabel(R.media, 0, 0, a.discs.length) : '';
     // (the catalogue number: in the view of a label, and in Albums while they are in the order of that number)
-    if (a.cat && (st0.view === 'labels' || (st0.view === 'albums' && /^cat/.test(LZ.cfg.libSort)))) many = '  \u00B7  ' + a.cat + many;
+    if (a.cat && (st0.view === 'labels' || (st0.view === 'albums' && /^cat/.test(LZ.cfg.libSort)) || (st0.view === 'artists' && /^cat/.test(LZ.cfg.artistSort)))) many = '  \u00B7  ' + a.cat + many;
     var sub = (it.folder ? dir : a.artist + (a.year ? '  \u00B7  ' + a.year : '')) + many + '  \u00B7  ' + LZ.t('lib.trackCount', a.count) + '  \u00B7  ' + LZ.dur(a.secs);
     LZ.text(gr, sub, LZ.F.small, c.muted, tx, y + s(33), tw - btn - s(10), s(18), 0);
     var bx = x + w - s(14) - btn, by = y + s(14), hovB = LIB.hit.hover === id + 'p';
@@ -3512,9 +3530,9 @@ function on_paint(gr) {
         LZ.text(gr, what, LZ.F.strong, c.strong, x0 + s(40) + bw, y0, cw * 0.5, hh, 0);
         LIB.hit.add('back', x0 + s(30), y0 + s(6), bw, hh - s(12), { click: LIB.back, tip: LZ.t('lib.back') });
     }
-    // right side of the header: the Sort button (Albums, and the albums of one label) and, left of it, the filter and counts
+    // right side of the header: the Sort button (Albums, the albums of one label, the albums of one artist) and, left of it, the filter and counts
     var rightEdge = x0 + cw - s(14), sortRight = 0;
-    if ((st.view === 'albums' || (st.view === 'labels' && st.label)) && LIB.ready) {
+    if (LIB.sortable(st) && LIB.ready) {
         var sl = LZ.t('lib.sort'), sw = Math.ceil(LZ.width(sl, LZ.F.small)) + s(40), sx = rightEdge - sw, shov = LIB.hit.hover === 'sort' || LIB.sortOpen;
         LZ.rrect(gr, sx, y0 + s(6), sw, hh - s(12), s(7), shov ? c.hover : c.raise, c.border);
         LZ.text(gr, sl, LZ.F.small, shov ? c.strong : c.text, sx + s(12), y0 + s(6), sw - s(34), hh - s(12), 0);
@@ -3563,6 +3581,9 @@ function on_paint(gr) {
     }
     LZ.Art.budget = 28;     // pictures that may be read from disk in this paint
     gr.PushLayer(x0 + 1, by, cw - 2, bh);
+    // (what is scrolled out of the body is not to be clicked either: a card under the header would take
+    // the clicks meant for Sort and for the way back)
+    LIB.hit.within(by, by + bh);
     // binary search for the first thing on screen
     var lo = 0, hi = LIB.items.length - 1;
     while (lo < hi) {
@@ -3583,6 +3604,7 @@ function on_paint(gr) {
         else LIB.paintTile(gr, it, bx, y, bw2);
     }
     LIB.paintPlGhost(gr);
+    LIB.hit.within();
     gr.PopLayer();
     // portraits just below the screen are fetched ahead, so scrolling meets ready pictures
     for (var ahead = 0; i < LIB.items.length && ahead < 24; i++, ahead++) {
@@ -3867,7 +3889,7 @@ LZ.on('art', function () {
 
 LZ.on('config', function (keys) {
     // only what changes the list makes it anew; the rest is a repaint
-    if (LZ.touches(keys, ['lib', 'libSort', 'labelSort', 'language'])) LIB.build();
+    if (LZ.touches(keys, ['lib', 'libSort', 'labelSort', 'artistSort', 'language'])) LIB.build();
     if (LZ.touches(keys, ['pics'])) LIB.Pics.beat();
     window.Repaint();
 });

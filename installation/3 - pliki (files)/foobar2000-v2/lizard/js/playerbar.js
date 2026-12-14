@@ -609,28 +609,88 @@ PB.paintWave = function (gr, x, y, w, h, frac) {
 
 // ---------------------------------------------------------------- playback queue bookkeeping
 
-// origin: 0 added by the user, 1 removed by the user, 2 a queued track started
+// A script cannot read foobar2000's queue. It is only told that the queue changed, and how
+// (origin: 0 added by the user, 1 removed by the user, 2 a queued track started). lizard's own
+// list of what is queued (LZ.Queue) follows from these hints:
+//   * what lizard itself does it writes down at once, with a mark in the file ("own"); hints
+//     that come while the mark is fresh are its own doing and are not read;
+//   * "added" and "removed" otherwise mean that foobar2000's own menu was used on the selected
+//     tracks. But foobar2000 says the same when it starts a track somebody chose: by default it
+//     then empties its queue, and it may pass the chosen track through the queue. Read as the
+//     doing of a menu, such a start put every selected track on the list. So hints are collected
+//     for a moment (PB.qHint) and looked at together (PB.qSettle): with a playback command among
+//     them nothing was queued, and a removal means the queue was emptied;
+//   * queued tracks always play first. A track that begins by itself while the list holds
+//     something, without the hint "a queued track started", proves that foobar2000's queue is
+//     empty: the list is emptied as well. Whatever went wrong before, it is right again then.
+PB.qHints = null;
+PB.qHint = function () {
+    if (!PB.qHints) PB.qHints = { adds: [], removes: [], removed: false, manual: false, advanced: false, started: false, timer: 0 };
+    if (PB.qHints.timer) window.ClearTimeout(PB.qHints.timer);
+    PB.qHints.timer = window.SetTimeout(PB.qSettle, 600);
+    return PB.qHints;
+};
+PB.qSettle = function () {
+    var h = PB.qHints, q = LZ.Queue.read(), n = q.items.length, i, changed = false;
+    PB.qHints = null;
+    if (!h) return;
+    var own = utils.Now() - (q.own || 0) <= 4;
+    // a track somebody chose was started (a playback command; or a track went on the queue and began at once)
+    var chosen = h.manual || (h.advanced && h.adds.length > 0);
+    if (chosen) {
+        if (h.removed && n) {
+            q.items = [];
+            changed = true;
+        }
+    } else {
+        if (h.removes.length) {
+            var gone = {};
+            for (i = 0; i < h.removes.length; i++) gone[h.removes[i].id] = true;
+            q.items = q.items.filter(function (e) { return !gone[e.id]; });
+        }
+        if (h.adds.length) q.items = q.items.concat(h.adds);
+        changed = q.items.length !== n || h.adds.length > 0;
+    }
+    // the queue moved on, but the track that began is not on the list: its first entry is the one that left
+    if (PB.queueAdvance) {
+        if (!chosen && q.items.length) {
+            q.items.shift();
+            changed = true;
+        }
+        PB.queueAdvance = false;
+    }
+    // a track began by itself and not from the queue: there is no queue (not asked while one track is repeated)
+    if (h.started && !h.manual && !h.advanced && !h.removed && !h.adds.length && !own && q.items.length && plman.PlaybackOrder !== 2) {
+        q.items = [];
+        changed = true;
+    }
+    if (changed) LZ.Queue.write(q);
+};
+// A playback command (cmd: 1 play, 2 next, 3 previous, 4 a chosen track, 5 random, 6 resume). "Next" takes
+// what is queued like a track that ends does, so it is no "somebody chose a track".
+function on_playback_starting(cmd) {
+    if (cmd !== 2) PB.qHint().manual = true;
+}
 function on_playback_queue_changed(origin) {
     PB.Sleep.soon();
-    var q = LZ.Queue.read();
+    var q = LZ.Queue.read(), h;
     if (origin === 2) {
+        PB.qHint().advanced = true;
         PB.queueAdvance = true;
         PB.queueTook();
         return;
     }
-    if (utils.Now() - (q.own || 0) <= 2) return;   // lizard did it and has it written down already
-    // foobar2000's own menu was used: go by what is selected
-    var sel = fb.GetSelection(1), found = LZ.Queue.entries(sel), i;
+    if (utils.Now() - (q.own || 0) <= 4) return;   // lizard did it and has it written down already
+    // foobar2000's own menu, or foobar2000 itself: what is selected is noted, the rest is decided in a moment
+    var sel = fb.GetSelection(1), found = LZ.Queue.entries(sel);
     sel.Dispose();
-    if (!found.length) return;
+    h = PB.qHint();
     if (origin === 0) {
-        q.items = q.items.concat(found);
+        h.adds = h.adds.concat(found);
     } else {
-        var gone = {};
-        for (i = 0; i < found.length; i++) gone[found[i].id] = true;
-        q.items = q.items.filter(function (e) { return !gone[e.id]; });
+        h.removes = h.removes.concat(found);
+        h.removed = true;
     }
-    LZ.Queue.write(q);
 }
 
 // The track that just started came from the queue: take it off the list.
@@ -1286,18 +1346,10 @@ function on_mouse_rbtn_up(x, y) {
 
 function on_playback_new_track(handle) {
     PB.Sleep.soon();
-    if (PB.queueAdvance) {
-        // the queue moved on before the new track was known: settle it now
-        PB.queueTook();
-        if (PB.queueAdvance) {
-            var q = LZ.Queue.read();
-            if (q.items.length) {
-                q.items.shift();
-                LZ.Queue.write(q);
-            }
-            PB.queueAdvance = false;
-        }
-    }
+    // (the queue: what this start means for the list is decided in a moment, with the other hints)
+    PB.qHint().started = true;
+    // the queue moved on before the new track was known: its entry leaves the list now
+    if (PB.queueAdvance) PB.queueTook();
     // the list under the playing track was swapped (shuffle on / off): same track, same place
     var resumeAt = LZ.Play.resumed(handle, true);
     if (resumeAt >= 0 && PB.session && PB.session.key === PB.trackKey(handle)) {
