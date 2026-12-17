@@ -375,12 +375,12 @@ NAV.playlistsMenu = function (x, y) {
 };
 
 NAV.railItem = function (gr, key, icon, tip, x, y, w, active, onClick) {
-    var c = LZ.c, s = LZ.s, h = s(36), hover = NAV.hit.hover === key;
+    var c = LZ.c, s = LZ.s, h = NAV.railH || s(36), hover = NAV.hit.hover === key;
     if (active) LZ.rrect(gr, x, y, w, h, s(7), c.greenBg, c.greenBd);
     else if (hover) LZ.rrect(gr, x, y, w, h, s(7), c.hover, null);
     LZ.icon(gr, LZ.I[icon], 12, active ? c.greenTx : (hover ? c.strong : c.muted), x, y, w, h);
     NAV.hit.add(key, x, y, w, h, { click: onClick, tip: tip });
-    return h + s(4);
+    return h + (NAV.railH ? NAV.railGap : s(4));
 };
 
 NAV.paintRail = function (gr) {
@@ -389,6 +389,30 @@ NAV.paintRail = function (gr) {
     var rh = LZ.railHeader(gr, pad, pad, w - pad * 2);
     var x = pad + s(4), iw = w - pad * 2 - s(8), y = pad + rh + s(6);
     y += NAV.railItem(gr, 'toggle', 'expand', LZ.t('tip.expand'), x, y, iw, false, NAV.toggle) + s(4);
+    // Statistics stays at the bottom. The fourteen icons between it and the arrow need about 570 points:
+    // more than a low window has, or a usual one at a larger scale of Windows. Then they move closer
+    // together, and when that is not enough the wheel moves them (nothing may lie over anything else).
+    var by = h - pad - s(8) - s(36), room = by - s(6) - y, count = 14, lines = 2 * s(6);
+    NAV.railH = s(36);
+    NAV.railGap = s(4);
+    if (count * (NAV.railH + NAV.railGap) + lines > room) {
+        NAV.railGap = s(2);
+        NAV.railH = Math.max(s(24), Math.min(s(36), Math.floor((room - lines) / count) - NAV.railGap));
+    }
+    NAV.railMax = Math.max(0, count * (NAV.railH + NAV.railGap) + lines - room);
+    NAV.railScroll = LZ.clamp(NAV.railScroll || 0, 0, NAV.railMax);
+    var railTop = y, layered = NAV.railMax > 0;
+    if (room < NAV.railH) {         // no room for a single icon: the arrow alone (and Statistics, if it fits)
+        NAV.railH = 0;
+        NAV.railMax = 0;
+        if (by >= railTop) NAV.railItem(gr, 'stats', 'chart', LZ.t('nav.statistics'), x, by, iw, NAV.stats, function () { if (!NAV.stats) LZ.switchLayout(LZ.cfg.layoutStats); });
+        return;
+    }
+    if (layered) {
+        gr.PushLayer(0, railTop, w, room);
+        NAV.hit.within(railTop, railTop + room);
+        y -= NAV.railScroll;
+    }
     var ap = plman.ActivePlaylist, bIdx = LZ.browseIndex();
     var browsing = !NAV.away && ap >= 0 && ap === bIdx, playing = plman.PlayingPlaylist;
     y += NAV.railItem(gr, 'np', 'home', LZ.t('nav.nowPlaying'), x, y, iw, !LZ.cfg.side && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === playing && !browsing)), NAV.nowPlaying);
@@ -407,7 +431,12 @@ NAV.paintRail = function (gr) {
     var inList = !NAV.away && ap >= 0 && ap !== bIdx;
     y += NAV.railItem(gr, 'pls', 'list', LZ.t('nav.playlists') + (inList ? ': ' + plman.GetPlaylistName(ap) : ''), x, y, iw, inList, function (mx, my) { NAV.playlistsMenu(mx, my); });
     NAV.railItem(gr, 'add', 'add', LZ.t('pl.new'), x, y, iw, false, function () { NAV.newPlaylist(false); });
-    var by = h - pad - s(8) - s(36);
+    if (layered) {
+        NAV.hit.within();
+        gr.PopLayer();
+    }
+    NAV.railH = 0;
+    if (by < railTop) return;       // a panel this low has room for the arrow alone
     NAV.railItem(gr, 'stats', 'chart', LZ.t('nav.statistics'), x, by, iw, NAV.stats, function () {
         if (!NAV.stats) LZ.switchLayout(LZ.cfg.layoutStats);
     });
@@ -444,6 +473,7 @@ function on_paint(gr) {
     var by = iy + ich - s(6) - bottomH;
     var blockTop = y, hits0 = NAV.hit.items.length;
     gr.PushLayer(ix + 1, iy + 1, icw - 2, Math.max(1, by - s(3) - iy - 1));
+    NAV.hit.within(iy + 1, Math.max(iy + 2, by - s(3)));
     y -= NAV.navScroll;
     var ap = plman.ActivePlaylist, bIdx = LZ.browseIndex();
     var browsing = !NAV.away && ap >= 0 && ap === bIdx;
@@ -502,6 +532,7 @@ function on_paint(gr) {
     var total = list.length * NAV.rowH;
     NAV.scroll = LZ.clamp(NAV.scroll, 0, Math.max(0, total - NAV.listH));
     gr.PushLayer(x, NAV.listTop, iw, NAV.listH);
+    NAV.hit.within(NAV.listTop, NAV.listTop + NAV.listH);
     var first = Math.floor(NAV.scroll / NAV.rowH);
     var last = Math.min(list.length - 1, first + Math.ceil(NAV.listH / NAV.rowH) + 1);
     for (var r = first; r <= last; r++) {
@@ -549,9 +580,11 @@ function on_paint(gr) {
         gr.FillRectangle(x + s(4), ly - s(1), iw - s(8), s(2), c.green);
         LZ.dot(gr, x + s(4), ly, s(3.5), c.green);
     }
+    NAV.hit.within();
     gr.PopLayer();
     LZ.scrollbar(gr, x + iw - s(6), NAV.listTop, NAV.listH, NAV.listH, total, NAV.scroll);
 
+    NAV.hit.within();
     gr.PopLayer();
     // what was scrolled out of sight cannot be clicked
     for (var q = NAV.hit.items.length - 1; q >= hits0; q--) {
@@ -662,6 +695,14 @@ function on_mouse_rbtn_up(x, y) {
 function on_mouse_wheel(step) {
     // the list of playlists scrolls under the pointer; in a low window the wheel moves the whole sidebar
     // when the pointer is elsewhere, or when the list has nothing to scroll
+    if (LZ.cfg.navCollapsed || NAV.w < LZ.s(120)) {
+        // the icons of the collapsed sidebar, when the panel is too low for all of them
+        if (NAV.railMax > 0) {
+            NAV.railScroll = LZ.clamp((NAV.railScroll || 0) - step * LZ.s(40), 0, NAV.railMax);
+            window.Repaint();
+        }
+        return;
+    }
     var listMax = Math.max(0, NAV.userPlaylists().length * NAV.rowH - NAV.listH);
     var overList = NAV.wheelY >= NAV.listTop && NAV.wheelY <= NAV.listTop + NAV.listH;
     if (NAV.navMax > 0 && !LZ.cfg.navCollapsed && !(overList && listMax > 0)) NAV.navScroll = LZ.clamp(NAV.navScroll - step * NAV.rowH * 2, 0, NAV.navMax);

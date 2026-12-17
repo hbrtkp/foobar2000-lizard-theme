@@ -34,7 +34,7 @@ ST.queueRepaint = function () {
 // request is queued and answered one per timer tick, then the panel repaints.
 ST.handleFor = function (kind, name, artist) {
     var key = kind + '|' + name + '|' + (artist || '');
-    if (ST.handles.hasOwnProperty(key)) return ST.handles[key];
+    if (LZ.has(ST.handles, key)) return ST.handles[key];
     ST.handles[key] = null;
     ST.lookups.push({ key: key, kind: kind, name: name, artist: artist });
     if (!ST.lookupTimer) ST.lookupTimer = window.SetTimeout(ST.lookupStep, 40);
@@ -59,17 +59,37 @@ ST.lookupStep = function () {
     if (ST.lookups.length) ST.lookupTimer = window.SetTimeout(ST.lookupStep, 40);
 };
 
-ST.button = function (gr, id, label, icon, x, y, primary, action, tip) {
+ST.button = function (gr, id, label, icon, x, y, primary, action, tip, maxW) {
     var c = LZ.c, s = LZ.s, f = LZ.F.body, h = s(32);
     var w = Math.ceil(LZ.width(label, f)) + s(icon ? 44 : 30);
+    if (maxW && w > maxW) {         // its share of a row that is too short: the word that does not fit is the tip
+        w = maxW;
+        tip = tip || label;
+    }
     var hov = ST.hit.hover === id;
     if (primary) LZ.rrect(gr, x, y, w, h, s(7), c.greenBg, c.greenBd);
     else LZ.rrect(gr, x, y, w, h, s(7), hov ? c.hover : c.raise, c.border);
     var col = primary ? c.greenTx : c.strong;
     if (icon) LZ.icon(gr, icon, 10, col, x + s(8), y, s(18), h);
-    LZ.text(gr, label, f, col, x + s(icon ? 28 : 13), y, w - s(icon ? 34 : 26), h, 0);
+    if (w - s(icon ? 34 : 26) > s(12)) LZ.text(gr, label, f, col, x + s(icon ? 28 : 13), y, w - s(icon ? 34 : 26), h, 0);
     ST.addHit(id, x, y, w, h, { click: action, tip: tip });
     return w;
+};
+
+// A row of buttons inside a card: [id, label, icon, primary, action, tip] each. When the card is too
+// narrow for them (a small window, a large scale of Windows, the longer words of another language) the
+// buttons would run into the card beside it; then each gets its share of the width.
+ST.buttonRow = function (gr, x, y, w, list) {
+    var s = LZ.s, gap = s(8), nat = [], sum = 0, i;
+    for (i = 0; i < list.length; i++) {
+        nat[i] = Math.ceil(LZ.width(list[i][1], LZ.F.body)) + s(list[i][2] ? 44 : 30);
+        sum += nat[i];
+    }
+    var room = w - gap * (list.length - 1), bx = x;
+    for (i = 0; i < list.length; i++) {
+        var max = sum > room ? Math.max(s(34), Math.floor(room * nat[i] / sum)) : 0;
+        bx += ST.button(gr, list[i][0], list[i][1], list[i][2], bx, y, list[i][3], list[i][4], list[i][5], max) + gap;
+    }
 };
 
 // Adds a hit region in content coordinates (already shifted by scroll).
@@ -192,8 +212,24 @@ ST.paintHeader = function (gr, fx, fy, fw, hh) {
     var srcError = SD.LFM.unseen() ? 'Last.fm: ' + SD.LFM.error : (SD.LB.unseen() ? 'ListenBrainz: ' + SD.LB.error : '');
     var srcBusy = SD.LFM.busy || SD.LB.busy || SD.Imp.busy;
     var x = fx + s(30) + Math.ceil(LZ.width(LZ.t('nav.statistics').toUpperCase(), LZ.F.label)) + s(18), y = fy + s(5), h = hh - s(10);
+    // In a narrow panel (a small window, a large scale of Windows) the band is too short for all the words,
+    // and its buttons would lie over each other. Then words are left out, an icon stays and the word is its
+    // tip: first "Scan now", then the tabs, then the way back.
+    var withYear = ST.tab === 'overview' || ST.tab === 'year', scanning = SD.scan.running, canScan = !scanning && fb.IsLibraryEnabled();
+    var scanText = scanning ? LZ.t('st.scanPct', SD.scan.total ? Math.round(SD.scan.done * 100 / SD.scan.total) : 0) : LZ.t('st.scanNow');
+    var yearText = function (level) { return (level >= 4 ? '' : LZ.t('st.range') + ' ') + ST.year; };
+    var yearWide = function (level) { return withYear ? Math.ceil(LZ.width(yearText(level), LZ.F.body)) + s(34) + s(8) : 0; };
+    var needs = function (level) {
+        var n = x, k;
+        for (k = 0; k < tabs.length; k++) n += (level >= 2 ? s(36) : Math.ceil(LZ.width(tabs[k][1], LZ.F.nav)) + s(42)) + (tabs[k][0] === 'lastfm' && (srcError || srcBusy) ? s(14) : 0) + s(4);
+        n += s(8) + (scanning ? Math.ceil(LZ.width(scanText, LZ.F.body)) + s(16) : (canScan && level < 5 ? (level >= 1 ? s(36) : Math.ceil(LZ.width(scanText, LZ.F.nav)) + s(42)) : 0));
+        return n + s(8) + yearWide(level) + (level >= 3 ? s(34) : Math.ceil(LZ.width(LZ.t('st.back'), LZ.F.body)) + s(40)) + s(10);
+    };
+    var bare = 0;
+    while (bare < 5 && needs(bare) > w) bare++;         // (4: the year without the word before it; 5: no "Scan now" - Library health has it too)
+    var yearW = yearWide(bare);
     for (var i = 0; i < tabs.length; i++) {
-        var f = LZ.F.nav, tw = Math.ceil(LZ.width(tabs[i][1], f)) + s(42), on = ST.tab === tabs[i][0];
+        var f = LZ.F.nav, tw = bare >= 2 ? s(36) : Math.ceil(LZ.width(tabs[i][1], f)) + s(42), on = ST.tab === tabs[i][0];
         var hov = ST.hit.hover === 'tab' + i;
         // the Last.fm tab says with a dot that it has something to tell: red for a problem, blue while it imports
         var dot = tabs[i][0] === 'lastfm' ? (srcError ? c.red : (srcBusy ? c.blue : 0)) : 0;
@@ -201,33 +237,35 @@ ST.paintHeader = function (gr, fx, fy, fw, hh) {
         if (on) LZ.rrect(gr, x, y, tw, h, s(7), c.panel, c.border);
         else if (hov) LZ.rrect(gr, x, y, tw, h, s(7), c.hover, null);
         LZ.icon(gr, tabs[i][2], 10, on ? c.strong : c.muted, x + s(8), y, s(20), h);
-        LZ.text(gr, tabs[i][1], f, on ? c.strong : c.muted, x + s(30), y, tw - s(34) - (dot ? s(14) : 0), h, 0);
+        if (bare < 2) LZ.text(gr, tabs[i][1], f, on ? c.strong : c.muted, x + s(30), y, tw - s(34) - (dot ? s(14) : 0), h, 0);
         if (dot) LZ.dot(gr, x + tw - s(15), y + h / 2, s(3.5), dot);
         ST.hit.add('tab' + i, x, y, tw, h, { click: (function (k) { return function () { ST.tab = k; ST.scroll = 0; window.Repaint(); }; })(tabs[i][0]),
-            tip: dot && srcError ? srcError : '' });
+            tip: dot && srcError ? srcError : (bare >= 2 ? tabs[i][1] : '') });
         x += tw + s(4);
     }
     // the library is read again from here (it used to be a button at the foot of Library health)
     x += s(8);
-    if (SD.scan.running) {
-        LZ.text(gr, LZ.t('st.scanPct', SD.scan.total ? Math.round(SD.scan.done * 100 / SD.scan.total) : 0), LZ.F.body, c.muted, x + s(8), y, s(260), h, 0);
-    } else if (fb.IsLibraryEnabled()) {
-        var sl = LZ.t('st.scanNow'), sw = Math.ceil(LZ.width(sl, LZ.F.nav)) + s(42), shov = ST.hit.hover === 'rescan';
+    var back = LZ.t('st.back'), bw = bare >= 3 ? s(34) : Math.ceil(LZ.width(back, LZ.F.body)) + s(40);
+    var rightStart = w - s(10) - bw - yearW;
+    if (scanning) {
+        LZ.text(gr, scanText, LZ.F.body, c.muted, x + s(8), y, Math.max(0, rightStart - x - s(16)), h, 0);
+    } else if (canScan && bare < 5) {
+        var sl = scanText, sw = bare >= 1 ? s(36) : Math.ceil(LZ.width(sl, LZ.F.nav)) + s(42), shov = ST.hit.hover === 'rescan';
+        var lastScan = SD.lib ? LZ.t('h.lastScan', LZ.dateLabel(SD.lib.ts)) : '';
         LZ.rrect(gr, x, y, sw, h, s(7), shov ? c.hover : c.raise, c.border);
         LZ.icon(gr, LZ.I.refresh, 10, shov ? c.green : c.muted, x + s(8), y, s(20), h);
-        LZ.text(gr, sl, LZ.F.nav, c.strong, x + s(30), y, sw - s(34), h, 0);
-        ST.hit.add('rescan', x, y, sw, h, { click: SD.startScan, tip: SD.lib ? LZ.t('h.lastScan', LZ.dateLabel(SD.lib.ts)) : '' });
+        if (bare < 1) LZ.text(gr, sl, LZ.F.nav, c.strong, x + s(30), y, sw - s(34), h, 0);
+        ST.hit.add('rescan', x, y, sw, h, { click: SD.startScan, tip: bare >= 1 ? sl + (lastScan ? ' \u2013 ' + lastScan : '') : lastScan });
     }
     // right: back + year
     var bx = w - s(10);
-    var back = LZ.t('st.back'), bw = Math.ceil(LZ.width(back, LZ.F.body)) + s(40);
     bx -= bw;
     LZ.rrect(gr, bx, y, bw, h, s(7), ST.hit.hover === 'back' ? c.hover : c.raise, c.border);
     LZ.icon(gr, LZ.I.back, 10, c.strong, bx + s(8), y, s(18), h);
-    LZ.text(gr, back, LZ.F.body, c.strong, bx + s(28), y, bw - s(32), h, 0);
-    ST.hit.add('back', bx, y, bw, h, { click: function () { LZ.switchLayout(LZ.cfg.layoutMain); } });
-    if (ST.tab === 'overview' || ST.tab === 'year') {
-        var label = LZ.t('st.range') + ' ' + ST.year;
+    if (bare < 3) LZ.text(gr, back, LZ.F.body, c.strong, bx + s(28), y, bw - s(32), h, 0);
+    ST.hit.add('back', bx, y, bw, h, { click: function () { LZ.switchLayout(LZ.cfg.layoutMain); }, tip: bare >= 3 ? back : '' });
+    if (withYear) {
+        var label = yearText(bare);
         var yw = Math.ceil(LZ.width(label, LZ.F.body)) + s(34);
         bx -= yw + s(8);
         LZ.text(gr, label, LZ.F.body, ST.hit.hover === 'year' ? c.strong : c.text, bx, y, yw - s(18), h, 1);
@@ -707,7 +745,7 @@ ST.paintHealth = function (gr, x, y, w) {
     // the rest of the page: release types, artists with the most tracks, how long the tracks are
     y += ST.fillRow(gr, x, y, w, [1, 1, 1], [
         function (cx, cy, cw2, ch) {
-            var names = {}, t;
+            var names = LZ.dict(), t;
             for (t = 0; t < LZ.Release.TYPES.length; t++) names[LZ.Release.TYPES[t][0]] = LZ.Release.TYPES[t][1];
             var rows = (lib.types || []).map(function (r) { return [names[r[0]] || r[0], r[1]]; });
             var hd = ST.cardWithHeader(gr, cx, cy, cw2, ch, LZ.t('h.types'));
@@ -766,18 +804,15 @@ ST.message = function (gr, id, src, name, x, y, w) {
     LZ.dot(gr, x + s(18), y + s(23), s(3.5), unseen ? c.red : c.faint);
     LZ.text(gr, name + ': ' + src.error, LZ.F.strong, c.strong, x + s(30), y, w - s(46), s(46), 0);
     if (pro) LZ.para(gr, LZ.t('lastfm.proText'), LZ.F.small, c.muted, x + s(30), y + s(42), tw, textH);
-    var bx = x + s(30), by = y + h - s(44);
+    var by = y + h - s(44), row = [];
     if (unseen) {
-        bx += ST.button(gr, id + 'Ack', LZ.t('src.ack'), LZ.I.check, bx, by, true, function () {
+        row.push([id + 'Ack', LZ.t('src.ack'), LZ.I.check, true, function () {
             src.ack();
             window.Repaint();
-        }, LZ.t('src.ackTip')) + s(8);
+        }, LZ.t('src.ackTip')]);
     }
-    if (pro) {
-        ST.button(gr, 'lfmPro', LZ.t('lastfm.proLink'), LZ.I.link, bx, by, false, function () {
-            utils.Run('https://www.last.fm/pro');
-        });
-    }
+    if (pro) row.push(['lfmPro', LZ.t('lastfm.proLink'), LZ.I.link, false, function () { utils.Run('https://www.last.fm/pro'); }]);
+    ST.buttonRow(gr, x + s(30), by, w - s(48), row);
     return h + s(12);
 };
 
@@ -814,17 +849,18 @@ ST.lfmCard = function (gr, x, y, cw, h1) {
         [LZ.t('lastfm.autoSyncLabel'), cfg.autoSync ? LZ.t('yes') : LZ.t('no')]
     ], x, y + hdr + s(14), cw);
     var bx = x + s(18), by = ry + s(12);
-    bx += ST.button(gr, 'lfmUser', LZ.t('lastfm.setUser'), LZ.I.artist, bx, by, false, function () { ST.setting(40); }) + s(8);
-    bx += ST.button(gr, 'lfmKey', LZ.t('lastfm.setKey'), LZ.I.settings, bx, by, false, function () { ST.setting(41); }) + s(8);
-    ST.button(gr, 'lfmGetKey', LZ.t('lastfm.getKey'), LZ.I.link, bx, by, false, function () {
-        utils.Run('https://www.last.fm/api/account/create');
-    });
-    bx = x + s(18);
+    ST.buttonRow(gr, bx, by, cw - s(36), [
+        ['lfmUser', LZ.t('lastfm.setUser'), LZ.I.artist, false, function () { ST.setting(40); }],
+        ['lfmKey', LZ.t('lastfm.setKey'), LZ.I.settings, false, function () { ST.setting(41); }],
+        ['lfmGetKey', LZ.t('lastfm.getKey'), LZ.I.link, false, function () { utils.Run('https://www.last.fm/api/account/create'); }]
+    ]);
     by += s(44);
-    bx += ST.button(gr, 'lfmSync2', LZ.t('lastfm.syncNow'), LZ.I.refresh, bx, by, true, function () { SD.LFM.start(false); }) + s(8);
-    ST.button(gr, 'lfmFull', LZ.t('lastfm.fullImport'), LZ.I.cloud, bx, by, false, function () {
-        if (utils.MessageBox(LZ.t('lastfm.fullConfirm'), 'Last.fm', 4 + 32) === 6) SD.LFM.start(true);
-    });
+    ST.buttonRow(gr, bx, by, cw - s(36), [
+        ['lfmSync2', LZ.t('lastfm.syncNow'), LZ.I.refresh, true, function () { SD.LFM.start(false); }],
+        ['lfmFull', LZ.t('lastfm.fullImport'), LZ.I.cloud, false, function () {
+            if (utils.MessageBox(LZ.t('lastfm.fullConfirm'), 'Last.fm', 4 + 32) === 6) SD.LFM.start(true);
+        }]
+    ]);
     // an import that is under way: where it stands, and how far
     if (L.busy && job) {
         var pw = s(140), part = job.pages ? (job.page - 1) / job.pages : 0;
@@ -847,15 +883,17 @@ ST.fileCard = function (gr, x, y, cw, h) {
         [LZ.t('imp.folder'), I.dir],
         [LZ.t('imp.waiting'), String(ST.impSeen.n)]
     ], x, ty + textH + s(8), cw, 0);
-    var bx = x + s(18), by = ry + s(6);
-    bx += ST.button(gr, 'impRun', LZ.t('imp.run'), LZ.I.refresh, bx, by, true, function () {
-        ST.impSeen.at = 0;
-        SD.Imp.start();
-    }) + s(8);
-    ST.button(gr, 'impFolder', LZ.t('imp.open'), LZ.I.link, bx, by, false, function () {
-        utils.CreateFolder(SD.Imp.dir);
-        utils.Run(SD.Imp.dir);
-    });
+    var by = ry + s(6);
+    ST.buttonRow(gr, x + s(18), by, cw - s(36), [
+        ['impRun', LZ.t('imp.run'), LZ.I.refresh, true, function () {
+            ST.impSeen.at = 0;
+            SD.Imp.start();
+        }],
+        ['impFolder', LZ.t('imp.open'), LZ.I.link, false, function () {
+            utils.CreateFolder(SD.Imp.dir);
+            utils.Run(SD.Imp.dir);
+        }]
+    ]);
     ST.statusLine(gr, I.error || I.msg, I.busy ? 'b' : (I.error ? 'r' : ''), x, by + s(40), cw);
 };
 
@@ -868,18 +906,21 @@ ST.lbCard = function (gr, x, y, cw, h) {
         [LZ.t('lastfm.lastSync'), st.lastSync ? LZ.dateLabel(st.lastSync) + ' ' + ST.ago(st.lastSync) : '-']
     ], x, y + hdr + s(14), cw);
     var bx = x + s(18), by = ry + s(12);
-    bx += ST.button(gr, 'lbUser', LZ.t('lastfm.setUser'), LZ.I.artist, bx, by, false, function () { ST.lbUser(); }) + s(8);
-    ST.button(gr, 'lbAuto', LZ.t('lb.auto'), LZ.I.settings, bx, by, false, function () {
-        LZ.cfg.listenbrainz.autoSync = !LZ.cfg.listenbrainz.autoSync;
-        LZ.saveCfg();
-        window.Repaint();
-    });
-    bx = x + s(18);
+    ST.buttonRow(gr, bx, by, cw - s(36), [
+        ['lbUser', LZ.t('lastfm.setUser'), LZ.I.artist, false, function () { ST.lbUser(); }],
+        ['lbAuto', LZ.t('lb.auto'), LZ.I.settings, false, function () {
+            LZ.cfg.listenbrainz.autoSync = !LZ.cfg.listenbrainz.autoSync;
+            LZ.saveCfg();
+            window.Repaint();
+        }]
+    ]);
     by += s(44);
-    bx += ST.button(gr, 'lbSync', LZ.t('lastfm.syncNow'), LZ.I.refresh, bx, by, true, function () { SD.LB.start(false); }) + s(8);
-    ST.button(gr, 'lbFull', LZ.t('lastfm.fullImport'), LZ.I.cloud, bx, by, false, function () {
-        if (utils.MessageBox(LZ.t('lb.fullConfirm'), 'ListenBrainz', 4 + 32) === 6) SD.LB.start(true);
-    });
+    ST.buttonRow(gr, bx, by, cw - s(36), [
+        ['lbSync', LZ.t('lastfm.syncNow'), LZ.I.refresh, true, function () { SD.LB.start(false); }],
+        ['lbFull', LZ.t('lastfm.fullImport'), LZ.I.cloud, false, function () {
+            if (utils.MessageBox(LZ.t('lb.fullConfirm'), 'ListenBrainz', 4 + 32) === 6) SD.LB.start(true);
+        }]
+    ]);
     var line = '', kind = '';
     if (B.busy && st.job) {
         line = LZ.t('lb.importing', st.job.page, LZ.num(st.job.got));
@@ -955,7 +996,7 @@ function on_size() {
 function on_paint(gr) {
     var c = LZ.c, s = LZ.s;
     ST.hit.reset();
-    for (var lk in ST.lists) if (ST.lists.hasOwnProperty(lk)) ST.lists[lk].live = false;
+    for (var lk in ST.lists) if (LZ.has(ST.lists, lk)) ST.lists[lk].live = false;
     gr.Clear(c.bg);
     // the same build as the other panels: a grey frame with a header, white cards inside
     var pad = s(6), fx = pad, fy = pad, fw = ST.w - pad * 2, fh = ST.h - pad * 2;
@@ -967,6 +1008,7 @@ function on_paint(gr) {
     ST.viewH = viewH;
     var x = fx + s(10), w = fw - s(20) - s(8);
     gr.PushLayer(fx + 1, top, fw - 2, viewH);
+    ST.hit.within(top, top + viewH);
     var y = top + s(10) - ST.scroll, start = y;
     ST.pageBottom = y + viewH - s(20);      // where the page ends when nothing is scrolled
     y += ST.banner(gr, x, y, w);
@@ -974,6 +1016,7 @@ function on_paint(gr) {
     else if (ST.tab === 'year') y += ST.paintYear(gr, x, y, w);
     else if (ST.tab === 'health') y += ST.paintHealth(gr, x, y, w);
     else y += ST.paintLastfm(gr, x, y, w);
+    ST.hit.within();
     gr.PopLayer();
     ST.contentH = y - start + s(20);
     var maxScroll = Math.max(0, ST.contentH - viewH);
@@ -1004,7 +1047,7 @@ function on_mouse_wheel(step) {
     // over a long list: scroll the list; anywhere else: scroll the page
     for (var k in ST.lists) {
         var L = ST.lists[k];
-        if (ST.lists.hasOwnProperty(k) && L.live && L.max && ST.mx >= L.x && ST.mx < L.x + L.w && ST.my >= L.y && ST.my < L.y + L.h) {
+        if (LZ.has(ST.lists, k) && L.live && L.max && ST.mx >= L.x && ST.mx < L.x + L.w && ST.my >= L.y && ST.my < L.y + L.h) {
             var to = LZ.clamp(L.off - step * 3, 0, L.max);
             // at the end of the list the wheel moves the page again
             if (to !== L.off) {

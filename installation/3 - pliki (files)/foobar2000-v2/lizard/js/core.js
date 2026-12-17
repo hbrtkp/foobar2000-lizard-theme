@@ -5,7 +5,7 @@
 // JScript Panel 3 supports ECMAScript 5 only - keep this file ES5.
 
 var LZ = {
-    VERSION: '1.1.1',
+    VERSION: '1.1.2',
     AUTHOR: 'Hubert Kapu\u015Bci\u0144ski',
     DONATE: { paypal: 'https://www.paypal.com/paypalme/hbrtkp', buycoffee: 'https://buycoffee.to/hbrtkp' },
     root: fb.ProfilePath + 'lizard\\',
@@ -32,17 +32,69 @@ LZ.clone = function (o) {
     return JSON.parse(JSON.stringify(o));
 };
 
-// Fills missing keys of target from defaults (recursively for plain objects).
+// Fills missing keys of target from defaults (recursively for plain objects). A value of another kind than
+// its default (a text where a number belongs: a file that was damaged or written by hand) gives way to the
+// default too, so that nothing further on meets a value it cannot work with.
 LZ.defaults = function (target, defs) {
+    if (!target || typeof target !== 'object' || target instanceof Array) target = {};
     for (var k in defs) {
         if (!defs.hasOwnProperty(k)) continue;
-        if (target[k] === undefined || target[k] === null) {
-            target[k] = LZ.clone(defs[k]);
-        } else if (typeof defs[k] === 'object' && !(defs[k] instanceof Array) && typeof target[k] === 'object') {
-            LZ.defaults(target[k], defs[k]);
+        var d = defs[k], t = target[k];
+        if (t === undefined || t === null) {
+            target[k] = LZ.clone(d);
+        } else if (d !== null && d !== undefined && (typeof t !== typeof d || (t instanceof Array) !== (d instanceof Array) || (typeof t === 'number' && !isFinite(t)))) {
+            target[k] = LZ.clone(d);
+        } else if (typeof d === 'object' && !(d instanceof Array)) {
+            LZ.defaults(t, d);
         }
     }
     return target;
+};
+
+// Whether a value read from a file is built as expected. The pattern: 'n' a number, 's' a text, 'b' yes or
+// no, '?' anything; [p] a list of p; [p, q] a list that begins with a p and a q; { name: p } a table with
+// these entries ({ '*': p }: every entry is a p). A file that does not fit is treated as missing - it is
+// made anew - instead of failing somewhere further on.
+LZ.fits = function (v, p) {
+    var k, i, own = Object.prototype.hasOwnProperty;
+    if (p === '?') return true;
+    if (p === 'n') return typeof v === 'number' && isFinite(v);
+    if (p === 's') return typeof v === 'string';
+    if (p === 'b') return typeof v === 'boolean';
+    if (p instanceof Array) {
+        if (!(v instanceof Array)) return false;
+        if (p.length === 1) {
+            for (i = 0; i < v.length; i++) if (!LZ.fits(v[i], p[0])) return false;
+            return true;
+        }
+        if (v.length < p.length) return false;
+        for (i = 0; i < p.length; i++) if (!LZ.fits(v[i], p[i])) return false;
+        return true;
+    }
+    if (!v || typeof v !== 'object' || v instanceof Array) return false;
+    for (k in p) {
+        if (!own.call(p, k)) continue;
+        if (k === '*') {
+            for (i in v) if (own.call(v, i) && !LZ.fits(v[i], p[k])) return false;
+        } else if (!LZ.fits(v[k], p[k])) {
+            return false;
+        }
+    }
+    return true;
+};
+// A table read from a file, with only the entries that are built as expected (the others are left out).
+LZ.fitting = function (table, p) {
+    var out = LZ.dict(), k;
+    if (!table || typeof table !== 'object' || table instanceof Array) return out;
+    for (k in table) if (Object.prototype.hasOwnProperty.call(table, k) && LZ.fits(table[k], p)) out[k] = table[k];
+    return out;
+};
+LZ.readShaped = function (path, pattern, fallback) {
+    var v = LZ.readJSON(path, null);
+    if (v === null || v === undefined) return fallback;
+    if (LZ.fits(v, pattern)) return v;
+    console.log('lizard: ' + String(path).replace(/^.*\\/, '') + ' is not built as expected and is left aside');
+    return fallback;
 };
 
 // Text files are read through these two. A file may come back with Windows line
@@ -62,6 +114,29 @@ LZ.lines = function (text) {
 
 LZ.readLines = function (path) {
     return LZ.lines(LZ.readText(path));
+};
+
+// A table looked up by names that come from tags (artists, labels, genres, titles ...) must hold nothing
+// of its own: an ordinary object answers to "constructor", "toString" and the like with what every object
+// has, and an artist of that name was taken for one that is known already. LZ.dict() makes a table without
+// any of that; LZ.has() asks whether a table (of either kind) holds a name; LZ.dictOf() turns what was read
+// from a file into such tables, all the way down.
+LZ.dict = function () {
+    return Object.create ? Object.create(null) : {};
+};
+LZ.has = function (o, k) {
+    return Object.prototype.hasOwnProperty.call(o, k);
+};
+LZ.dictOf = function (v) {
+    if (!v || typeof v !== 'object') return v;
+    var k, out;
+    if (v instanceof Array) {
+        for (k = 0; k < v.length; k++) if (v[k] && typeof v[k] === 'object') v[k] = LZ.dictOf(v[k]);
+        return v;
+    }
+    out = LZ.dict();
+    for (k in v) if (Object.prototype.hasOwnProperty.call(v, k)) out[k] = v[k] && typeof v[k] === 'object' ? LZ.dictOf(v[k]) : v[k];
+    return out;
 };
 
 LZ.readJSON = function (path, fallback) {
@@ -216,7 +291,8 @@ LZ.saveCfg = function () {
         }
     }
     if (!n) return;
-    var file = LZ.readJSON(LZ.cfgPath, null) || {};
+    var file = LZ.readJSON(LZ.cfgPath, null);
+    if (!file || typeof file !== 'object' || file instanceof Array) file = {};
     for (k in patch) if (patch.hasOwnProperty(k)) file[k] = patch[k];
     LZ.writeJSON(LZ.cfgPath, file);
     LZ.notify('cfg', JSON.stringify(patch));
@@ -598,7 +674,7 @@ LZ.ICONS = {};
         sideClose: 'panel-right-close', sideOpen: 'panel-right-open', chevronLeft: 'chevron-left',
         headphones: 'headphones', globe: 'globe', cd: 'disc', hash: 'hash', wave: 'audio-waveform', release: 'disc-album', vinyl: 'disc-3',
         tape: 'cassette-tape', drive: 'hard-drive', stamp: 'stamp' };
-    for (var k in map) if (map.hasOwnProperty(k) && LZ.I[k]) LZ.ICONS[LZ.I[k]] = map[k];
+    for (var k in map) if (LZ.has(map, k) && LZ.I[k]) LZ.ICONS[LZ.I[k]] = map[k];
     LZ.ICONS['\uE76C'] = 'chevron-right';
 })();
 
@@ -953,18 +1029,26 @@ LZ.Hit = function () {
     this.items = [];
     this.hover = '';
     this.clip = null;
+    this.clips = [];
 };
 
 LZ.Hit.prototype.reset = function () {
     this.items = [];
     this.clip = null;
+    this.clips = [];
 };
 
 // A list that is scrolled is drawn inside a layer, and what it draws beyond the edge is not seen. Its
 // click areas must end there too: between within(top, bottom) and within() no area reaches out of that
 // part - or a row scrolled under the header would take the click meant for a button of the header.
+// (one inside another narrows it: a list inside a page that is scrolled itself)
 LZ.Hit.prototype.within = function (top, bottom) {
-    this.clip = top === undefined ? null : [top, bottom];
+    if (top === undefined) {
+        this.clip = this.clips.length ? this.clips.pop() : null;
+        return;
+    }
+    this.clips.push(this.clip);
+    this.clip = this.clip ? [Math.max(top, this.clip[0]), Math.min(bottom, this.clip[1])] : [top, bottom];
 };
 
 // opts: { click: fn(x, y), right: fn(x, y), dbl: fn, tip: string, drop: fn(action) }
@@ -1202,7 +1286,7 @@ LZ.Art = {
         this.turn(album);
     },
     noneSet: function () {
-        if (!this.none) this.none = LZ.readJSON(this.dir + 'none.json', {});
+        if (!this.none) this.none = LZ.dictOf(LZ.readJSON(this.dir + 'none.json', {}) || {});
         return this.none;
     },
     // "This album has no picture" is believed for a week, then looked at again - a
@@ -1233,7 +1317,7 @@ LZ.Art = {
     // undefined while there is none on disk yet.
     fromDisk: function (album, size) {
         var k = album + '|' + size;
-        if (this.map.hasOwnProperty(k)) return this.map[k];
+        if (LZ.has(this.map, k)) return this.map[k];
         var h = LZ.hash(album), file = this.dir + h.substr(0, 2) + '\\' + h + '_' + size + '.jpg';
         if (this.isNone(h)) return null;
         if (!utils.IsFile(file)) return undefined;
@@ -1246,7 +1330,7 @@ LZ.Art = {
     get: function (handle, size, onDisk) {
         if (!handle) return null;
         var album = this.album(handle), k = album + '|' + size;
-        if (this.map.hasOwnProperty(k)) return this.map[k];
+        if (LZ.has(this.map, k)) return this.map[k];
         if (this.pending[k]) return undefined;
         if (onDisk) {
             var h = LZ.hash(album), folder = this.dir + h.substr(0, 2) + '\\', file = h + '_' + size + '.jpg';
@@ -2623,7 +2707,7 @@ LZ.Release.typePattern = function () {
 
 // "album;live" -> 'live'; no value -> 'none'; a value lizard does not know -> 'other'
 LZ.Release.typeOf = function (text) {
-    var tokens = text.split(/[;,+]/), found = {}, any = false;
+    var tokens = text.split(/[;,+]/), found = LZ.dict(), any = false;
     for (var i = 0; i < tokens.length; i++) {
         var t = LZ.trim(tokens[i]);
         if (!t || t === 'official') continue;
@@ -2898,7 +2982,7 @@ LZ.Queue = {
         var ids = found.Count ? LZ.tf(this.ID).EvalWithMetadbs(found).toArray() : [];
         for (i = 0; i < ids.length; i++) byId[ids[i]] = i;
         for (i = 0; i < entries.length; i++) {
-            if (!byId.hasOwnProperty(entries[i].id)) continue;
+            if (!LZ.has(byId, entries[i].id)) continue;
             var h = found.GetItem(byId[entries[i].id]);
             out.AddItem(h);
             h.Dispose();
@@ -2967,7 +3051,7 @@ LZ.Queue = {
         var rank = {}, was = q.before;
         delete q.before;
         for (i = was.length - 1; i >= 0; i--) rank[was[i]] = i;
-        var rows = q.items.map(function (e, k) { return { e: e, r: rank.hasOwnProperty(e.id) ? rank[e.id] : was.length + k, k: k }; });
+        var rows = q.items.map(function (e, k) { return { e: e, r: LZ.has(rank, e.id) ? rank[e.id] : was.length + k, k: k }; });
         rows.sort(function (a, b) { return a.r - b.r || a.k - b.k; });
         q.items = rows.map(function (x) { return x.e; });
         if (q.items.length) this.refill(q);

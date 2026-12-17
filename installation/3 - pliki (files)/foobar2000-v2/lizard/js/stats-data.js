@@ -41,7 +41,7 @@ SD.inc = function (map, k, n) {
 
 SD.top = function (map, n) {
     var arr = [];
-    for (var k in map) if (map.hasOwnProperty(k)) arr.push([k, map[k]]);
+    for (var k in map) if (LZ.has(map, k)) arr.push([k, map[k]]);
     arr.sort(function (a, b) { return b[1] - a[1]; });
     return n ? arr.slice(0, n) : arr;
 };
@@ -73,7 +73,18 @@ SD.lowerBound = function (ts) {
 // ---------------------------------------------------------------- library scan
 
 SD.loadLibrary = function () {
-    SD.lib = LZ.readJSON(LZ.dataDir + 'library.json', null);
+    SD.FIRST_SHAPE = { v: 'n', year: 'n', day: 's',
+    model: { year: 'n', count: 'n', secs: 'n', months: ['n'], grid: [['n']], days: 'n', longest: { secs: 'n', ts: 'n' }, topDay: { key: 's', secs: 'n' },
+        newArtists: 'n', newAlbums: 'n', albumsPlayed: 'n', discoveries: [{ key: 's', name: 's', first: 'n', count: 'n' }], skipped: ['?'], prevSecs: 'n',
+        artistCount: 'n', trackCount: 'n', topArtists: [['s', 'n']], artistRank: [['s', 'n']], bestDays: [['s', 'n']], weekdays: ['n'], hours: ['n'],
+        topAlbums: [['s', 'n']], topTracks: [['s', 'n']], discoveryMonth: 'n', peak: ['n'], favHour: 'n', skipTotal: 'n',
+        calendar: { cells: [{ w: 'n', d: 'n', key: 's', secs: 'n', month: 'n', date: 'n', level: 'n' }], end: 's' }, names: { '*': '?' } },
+    all: { years: ['n'], bestStreak: 'n', streak: 'n', since: 'n', yearCounts: { '*': 'n' }, onThisDay: ['?'] } };
+SD.LIB_SHAPE = { ts: 'n', tracks: 'n', size: 'n', seconds: 'n', lossless: 'n', artists: 'n', albums: 'n', genreCount: 'n',
+    codecs: [['s', 'n']], rates: [['s', 'n']], bits: [['s', 'n']], genres: [['s', 'n']], decades: [['s', 'n']], added: [['s', 'n']], recent: 'n',
+    missing: { genre: 'n', date: 'n', rg: 'n', trackno: 'n', album: 'n' }, dupes: 'n', topArtists: [['s', 'n']], types: [['s', 'n']], lengths: ['n'],
+    longest: { secs: 'n', title: 's', artist: 's' } };
+SD.lib = LZ.dictOf(LZ.readShaped(LZ.dataDir + 'library.json', SD.LIB_SHAPE, null));
 };
 
 SD.libraryIsStale = function () {
@@ -106,13 +117,13 @@ SD.startScan = function () {
     var rd = new Date(new Date().getTime() - 28 * 86400000);
     var recentFrom = SD.dayKey(rd) + ' ' + LZ.pad2(rd.getHours()) + ':' + LZ.pad2(rd.getMinutes()) + ':' + LZ.pad2(rd.getSeconds());
     var a = {
-        tracks: 0, size: 0, seconds: 0, lossless: 0, codecs: {}, rates: {}, bits: {}, genres: {},
-        decades: {}, added: {}, recent: 0,
+        tracks: 0, size: 0, seconds: 0, lossless: 0, codecs: LZ.dict(), rates: LZ.dict(), bits: LZ.dict(), genres: LZ.dict(),
+        decades: LZ.dict(), added: LZ.dict(), recent: 0,
         missing: { genre: 0, date: 0, rg: 0, trackno: 0, album: 0 },
-        artists: {}, albums: {}, dupes: {},
-        artistNames: {}, types: {}, lengths: [0, 0, 0, 0, 0, 0, 0], longest: { secs: 0, title: '', artist: '' }
+        artists: LZ.dict(), albums: LZ.dict(), dupes: LZ.dict(),
+        artistNames: LZ.dict(), types: LZ.dict(), lengths: [0, 0, 0, 0, 0, 0, 0], longest: { secs: 0, title: '', artist: '' }
     };
-    var lengthLines = [], seen = {};
+    var lengthLines = [], seen = LZ.dict();
     SD.scan = { running: true, done: 0, total: rest.Count, error: '' };
     LZ.emit('data');
 
@@ -182,7 +193,7 @@ SD.startScan = function () {
 
 SD.finishScan = function (a, lengthLines) {
     var dupes = 0;
-    for (var k in a.dupes) if (a.dupes.hasOwnProperty(k) && a.dupes[k] > 1) dupes += a.dupes[k] - 1;
+    for (var k in a.dupes) if (LZ.has(a.dupes, k) && a.dupes[k] > 1) dupes += a.dupes[k] - 1;
     var added = SD.top(a.added).sort(function (x, y) { return x[0] < y[0] ? -1 : 1; }).slice(-24);
     SD.lib = {
         ts: utils.Now(),
@@ -219,7 +230,7 @@ SD.finishScan = function (a, lengthLines) {
 
 SD.loadLengths = function () {
     if (SD.lengths) return;
-    SD.lengths = {};
+    SD.lengths = LZ.dict();
     var lines = LZ.readLines(LZ.dataDir + 'lengths.tsv');
     for (var i = 0; i < lines.length; i++) {
         var t = lines[i].lastIndexOf('\t');
@@ -235,7 +246,12 @@ SD.readDir = function (folder) {
     var out = [];
     for (var i = 0; i < files.length; i++) {
         var lines = LZ.readLines(files[i]);
-        for (var j = 0; j < lines.length; j++) if (lines[j]) out.push(lines[j].split('\t'));
+        for (var j = 0; j < lines.length; j++) {
+            // a line is a play only when it begins with its time (seconds since 1970); anything else - a file
+            // that was damaged, or is no history at all - is passed over
+            var p = lines[j] ? lines[j].split('\t') : null;
+            if (p && /^\d{1,10}$/.test(p[0]) && +p[0] > 0) out.push(p);
+        }
     }
     return out;
 };
@@ -246,7 +262,8 @@ SD.listTsv = function (folder) {
 };
 
 SD.parseLocal = function (r) {
-    return { ts: +r[0], len: +r[1], full: +r[2], skip: r[3] === '1', a: r[4] || '', t: r[5] || '', al: r[6] || '' };
+    // (a time listened that is no number counts as unknown, as it did: the length of the track is taken then)
+    return { ts: +r[0], len: isFinite(+r[1]) && r[1] !== '' && r[1] !== undefined ? +r[1] : -1, full: isFinite(+r[2]) ? +r[2] : 0, skip: r[3] === '1', a: r[4] || '', t: r[5] || '', al: r[6] || '' };
 };
 
 // Reads the history one file per timer tick (about 25 ms of work at a time) and
@@ -296,6 +313,8 @@ SD.loadHistory = function (done) {
             for (var j = 0; j < lines.length; j++) {
                 if (!lines[j]) continue;
                 var r = lines[j].split('\t');
+                // (a line is a play only when it begins with its time; a damaged file has other lines)
+                if (!/^\d{1,10}$/.test(r[0]) || +r[0] <= 0) continue;
                 if (job[0] === 0) events.push({ ts: +r[0], a: r[1] || '', t: r[2] || '', al: r[3] || '', len: -1 });
                 else local.push(SD.parseLocal(r));
             }
@@ -336,9 +355,9 @@ SD.computeAll = function () {
     if (SD.all) return SD.all;
     if (SD.loading && !SD.events.length) {
         // the history is still on its way: empty numbers for now (not kept)
-        return { days: {}, daySecs: {}, firstArtist: {}, firstAlbum: {}, years: [new Date().getFullYear()], bestStreak: 0, streak: 0, since: 0, yearCounts: {}, onThisDay: [] };
+        return { days: LZ.dict(), daySecs: LZ.dict(), firstArtist: LZ.dict(), firstAlbum: LZ.dict(), years: [new Date().getFullYear()], bestStreak: 0, streak: 0, since: 0, yearCounts: LZ.dict(), onThisDay: [] };
     }
-    var days = {}, daySecs = {}, firstArtist = {}, firstAlbum = {}, years = {}, yearCounts = {}, thisDay = {};
+    var days = LZ.dict(), daySecs = LZ.dict(), firstArtist = LZ.dict(), firstAlbum = LZ.dict(), years = LZ.dict(), yearCounts = LZ.dict(), thisDay = LZ.dict();
     var today = new Date(), tm = today.getMonth(), td = today.getDate();
     for (var i = 0; i < SD.events.length; i++) {
         var e = SD.events[i], d = new Date(e.ts * 1000), k = SD.dayKey(d);
@@ -395,8 +414,8 @@ SD.model = function (year) {
     var now = new Date(), thisYear = now.getFullYear();
     var from = new Date(year, 0, 1).getTime() / 1000, to = new Date(year + 1, 0, 1).getTime() / 1000;
     var m = {
-        year: year, count: 0, secs: 0, months: [], grid: [], artists: {}, albums: {}, tracks: {},
-        names: {}, days: 0, longest: { secs: 0, ts: 0 }, topDay: { key: '', secs: 0 },
+        year: year, count: 0, secs: 0, months: [], grid: [], artists: LZ.dict(), albums: LZ.dict(), tracks: LZ.dict(),
+        names: LZ.dict(), days: 0, longest: { secs: 0, ts: 0 }, topDay: { key: '', secs: 0 },
         newArtists: 0, newAlbums: 0, albumsPlayed: 0, discoveries: [], skipped: [], prevSecs: 0
     };
     var i, d, h;
@@ -432,17 +451,17 @@ SD.model = function (year) {
         if (sesEnd - sesStart > m.longest.secs) m.longest = { secs: sesEnd - sesStart, ts: sesStart };
     }
     for (var k in all.daySecs) {
-        if (all.daySecs.hasOwnProperty(k) && k.substr(0, 4) === String(year)) {
+        if (LZ.has(all.daySecs, k) && k.substr(0, 4) === String(year)) {
             m.days++;
             if (all.daySecs[k] > m.topDay.secs) m.topDay = { key: k, secs: all.daySecs[k] };
         }
     }
     var ak2;
     for (ak2 in all.firstArtist) {
-        if (all.firstArtist.hasOwnProperty(ak2) && all.firstArtist[ak2] >= from && all.firstArtist[ak2] < to) m.newArtists++;
+        if (LZ.has(all.firstArtist, ak2) && all.firstArtist[ak2] >= from && all.firstArtist[ak2] < to) m.newArtists++;
     }
     for (ak2 in all.firstAlbum) {
-        if (all.firstAlbum.hasOwnProperty(ak2) && all.firstAlbum[ak2] >= from && all.firstAlbum[ak2] < to) m.newAlbums++;
+        if (LZ.has(all.firstAlbum, ak2) && all.firstAlbum[ak2] >= from && all.firstAlbum[ak2] < to) m.newAlbums++;
     }
     m.albumsPlayed = Object.keys(m.albums).length;
     m.artistCount = Object.keys(m.artists).length;
@@ -451,7 +470,7 @@ SD.model = function (year) {
     m.artistRank = SD.top(m.artists, 40);
     // the days with the most music, and how the week and the day are shared out
     var dayList = [];
-    for (k in all.daySecs) if (all.daySecs.hasOwnProperty(k) && k.substr(0, 4) === String(year)) dayList.push([k, all.daySecs[k]]);
+    for (k in all.daySecs) if (LZ.has(all.daySecs, k) && k.substr(0, 4) === String(year)) dayList.push([k, all.daySecs[k]]);
     dayList.sort(function (p, q) { return q[1] - p[1]; });
     m.bestDays = dayList.slice(0, 12);
     m.weekdays = [];
@@ -473,7 +492,7 @@ SD.model = function (year) {
     var dFrom = year === thisYear ? new Date(year, now.getMonth(), 1).getTime() / 1000 : from;
     var found = [];
     for (ak2 in all.firstArtist) {
-        if (all.firstArtist.hasOwnProperty(ak2) && all.firstArtist[ak2] >= dFrom && all.firstArtist[ak2] < to) {
+        if (LZ.has(all.firstArtist, ak2) && all.firstArtist[ak2] >= dFrom && all.firstArtist[ak2] < to) {
             found.push({ key: ak2, name: m.names[ak2] || ak2, first: all.firstArtist[ak2], count: m.artists[ak2] || 0 });
         }
     }
@@ -501,7 +520,7 @@ SD.model = function (year) {
     m.favHour = m.count ? hours.indexOf(Math.max.apply(null, hours)) : -1;
 
     // skips (local log only)
-    var skips = {}, plays = {}, names = {};
+    var skips = LZ.dict(), plays = LZ.dict(), names = LZ.dict();
     for (i = 0; i < SD.local.length; i++) {
         var l = SD.local[i];
         if (l.ts < from || l.ts >= to) continue;
@@ -516,7 +535,7 @@ SD.model = function (year) {
         return { title: names[x[0]][0], artist: names[x[0]][1], skips: x[1], rate: Math.round(100 * x[1] / (x[1] + p)) };
     });
     m.skipTotal = 0;
-    for (var sk2 in skips) if (skips.hasOwnProperty(sk2)) m.skipTotal += skips[sk2];
+    for (var sk2 in skips) if (LZ.has(skips, sk2)) m.skipTotal += skips[sk2];
 
     m.calendar = SD.calendar(year, all);
     SD.models[year] = m;
@@ -604,7 +623,7 @@ SD.Hist = {
         return p[4] || '';
     },
     mergeYear: function (y, byYear, src, replace, res) {
-        var path = this.dir + y + '.tsv', lines = LZ.readLines(path), keep = [], seen = {}, i, p, k, ts, list, j;
+        var path = this.dir + y + '.tsv', lines = LZ.readLines(path), keep = [], seen = LZ.dict(), i, p, k, ts, list, j;
         for (i = 0; i < lines.length; i++) {
             if (!lines[i]) continue;
             p = lines[i].split('\t');
@@ -1235,7 +1254,7 @@ SD.saveFirst = function () {
     // only what the pages draw: the long lists of every artist and track stay out
     var skip = { artists: 1, albums: 1, tracks: 1, names: 1 };
     for (k in m) if (m.hasOwnProperty(k) && !skip[k]) keep[k] = m[k];
-    keep.names = {};
+    keep.names = LZ.dict();
     var named = [m.topArtists, m.artistRank, m.topAlbums, m.topTracks];
     for (i = 0; i < named.length; i++) {
         for (var j = 0; named[i] && j < named[i].length; j++) keep.names[named[i][j][0]] = m.names[named[i][j][0]];
@@ -1247,13 +1266,13 @@ SD.saveFirst = function () {
 };
 
 SD.loadFirst = function () {
-    var f = LZ.readJSON(SD.FIRST, null), year = new Date().getFullYear();
+    var f = LZ.dictOf(LZ.readShaped(SD.FIRST, SD.FIRST_SHAPE, null)), year = new Date().getFullYear();
     if (!f || f.v !== 1 || f.year !== year || !f.model || !f.all || !f.model.calendar) return false;
     var a = f.all;
-    a.days = {};
-    a.daySecs = {};
-    a.firstArtist = {};
-    a.firstAlbum = {};
+    a.days = LZ.dict();
+    a.daySecs = LZ.dict();
+    a.firstArtist = LZ.dict();
+    a.firstAlbum = LZ.dict();
     // "on this day" belongs to the day the file was written
     if (f.day !== SD.dayKey(new Date())) a.onThisDay = [];
     SD.all = a;

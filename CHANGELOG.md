@@ -8,6 +8,25 @@ All notable changes to lizard are written down here. Versions follow MAJOR.MINOR
 
 Each entry says whether the layout has to be imported again.
 
+## 1.1.2 – 2026-12-17
+
+Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).
+
+Fixes found in a full round of tests: every panel at many sizes and scales of Windows, tags and files that are not what a script expects, dates, answers of the internet.
+
+### Fixed
+
+- **An artist, a label or a genre called "Constructor" stopped the library browser.** Names such as constructor, toString or \_\_proto\_\_ are also names of what every object of the script language has, and a table looked up by such a name answered with that instead of "not there": the browser failed while it read the library, and the statistics counted such an artist wrongly. Tables that are looked up by names from tags no longer hold anything of their own.
+- **The collapsed sidebar in a low window.** Its sixteen icons need about 720 points of height – more than a small window has, and more than a usual screen has at 125 % or 150 % scale of Windows. Statistics then lay over the icon of the playlists, and the last icon was cut off. Now the icons move closer together, and when that is not enough the mouse wheel moves them; Statistics stays at the bottom.
+- **Narrow panels and large scales of Windows (125 %, 150 %).** Several rows were longer than their panel, so buttons lay over each other or ran out of sight:
+  - Album page: Play, Shuffle, Repeat, Add to queue and the menu. When the row does not fit, the buttons in the middle lose their words (an icon, with the word as its tip), then Play too.
+  - Statistics: the tabs, "Scan now", the year and the way back. Words give way to icons step by step in the same way.
+  - Statistics → Sources: the buttons of the Last.fm, ListenBrainz and import cards ran into the card beside them (first of all in Polish, where the words are longer). Each button now gets its share of the row.
+  - Top bar: the search field reached under the buttons on the right in a narrow window.
+  - Player bar: in a narrow window the five buttons in the middle and the volume lay over each other. The buttons move closer together and the volume slider gets shorter; below about 600 points Shuffle and Repeat are left out (both are on the album page and in the menu).
+- **A row that was scrolled out of the list "Add to a playlist" could still be clicked.** 1.1.1 kept the album cards from taking clicks under the header of the library browser; the list "Add to a playlist" in the Now playing panel had the same fault, and a click on what is above the list could add the track to a playlist. Every list that scrolls now ends its click areas where it ends on screen.
+- **Damaged files in `lizard\data`.** A file that was cut off or empty was already treated as missing; a file that could be read but held something else – a text where a number belongs, a list where a table belongs, as after an edit by hand or a file from another program – could stop a panel. Now a setting of another kind than its default gives way to the default, the kept results of the statistics (`library.json`, `stats-first.json`) are made anew when they are not built as expected, lines of the listening history that are no plays are passed over, and damaged entries of `pictures.json` and `covers.json` are left out.
+
 ## 1.1.1 – 2026-12-13
 
 Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).

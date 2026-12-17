@@ -225,7 +225,7 @@ TB.loadIndex = function () {
         return;
     }
     // a long list is taken in a few thousand lines at a time, so the window never waits for it
-    var J = TB.indexJob = { mark: mark, lines: lines, at: 1, albums: [], artists: [], genres: [], byArtist: {}, byGenre: {}, count: count, src: src };
+    var J = TB.indexJob = { mark: mark, lines: lines, at: 1, albums: [], artists: [], genres: [], byArtist: LZ.dict(), byGenre: LZ.dict(), count: count, src: src };
     var various = LZ.t('lib.various');
     var step = function () {
         if (TB.indexJob !== J) return;          // a newer list is being read instead
@@ -273,7 +273,7 @@ TB.names = function (fields, pattern, raw, words, phrase, limit) {
         for (i = 0; i < raw.length; i++) one.push(fields[f] + ' HAS "' + raw[i] + '"');
         conds.push('(' + one.join(' AND ') + ')');
     }
-    var list = null, seen = {}, all = [];
+    var list = null, seen = LZ.dict(), all = [];
     try {
         list = fb.GetLibraryItems(conds.join(' OR '));
     } catch (e) {}
@@ -302,7 +302,7 @@ TB.byCount = function (a, b) {
 // Tracks: first the ones whose title answers, then the ones found by their artist or
 // album. foobar2000 finds the candidates; they are put in order here.
 TB.searchTracks = function (S, words, phrase, wantAlbums) {
-    var raw = TB.words(S.text), seen = {}, hits = [], parts = [], titleQ = [], i, cut = false;
+    var raw = TB.words(S.text), seen = LZ.dict(), hits = [], parts = [], titleQ = [], i, cut = false;
     for (i = 0; i < raw.length; i++) titleQ.push('title HAS "' + raw[i] + '"');
     var tf = LZ.tf('$if2(%title%,%filename%)\t$if2(%artist%,?)\t%album%\t$if2(%album artist%,%artist%)\t%length%\t$left(%date%,4)\t%codec%\t%path%|%subsong%');
     var take = function (query, titleOnly) {
@@ -337,7 +337,7 @@ TB.searchTracks = function (S, words, phrase, wantAlbums) {
     hits.sort(function (a, b) { return b.rank - a.rank || a.at - b.at; });
     S.total = hits.length;
     S.totalMore = cut;
-    var albumsSeen = {};
+    var albumsSeen = LZ.dict();
     for (i = 0; i < hits.length; i++) {
         var h = hits[i], r = h.r;
         if (S.tracks.length < TB.RESULTS) S.tracks.push({ handle: h.part.GetItem(h.k), title: r[0], artist: r[1], album: r[2], length: r[4] });
@@ -815,12 +815,17 @@ function on_paint(gr) {
     // the stretch up to the search field stays empty: it is the part of the bar that moves the window
     var searchW = Math.min(s(440), Math.max(s(180), w - s(620)));
     var searchX = Math.round((w - searchW) / 2);
+    // (in a narrow window the field in the middle would reach under the buttons on the right: it gives way)
+    var rightW = s(12) + bs + (LZ.cfg.windowButtons ? (bs + s(8)) * 2 + s(10) : 0) + s(8) + s(64) + s(8) + bs;
+    var searchMax = w - rightW - s(12) - x;
+    if (searchW > searchMax) searchW = Math.max(s(40), searchMax);
+    searchX = LZ.clamp(searchX, x, Math.max(x, w - rightW - s(12) - searchW));
 
     // search pill
     var sh = s(36), sy = Math.round((h - sh) / 2);
     LZ.rrect(gr, searchX, sy, searchW, sh, s(8), hover === 'search' ? c.hover : c.inset, c.border);
     LZ.icon(gr, LZ.I.search, 11, c.muted, searchX + s(6), sy, s(24), sh);
-    LZ.text(gr, LZ.t('search.placeholder'), LZ.F.body, c.muted, searchX + s(32), sy, searchW - s(40), sh, 0);
+    if (searchW > s(60)) LZ.text(gr, LZ.t('search.placeholder'), LZ.F.body, c.muted, searchX + s(32), sy, searchW - s(40), sh, 0);
     TB.hit.add('search', searchX, sy, searchW, sh, { click: TB.openSearch, tip: LZ.t('tip.search') });
 
     // right side: window buttons (for a window without the Windows title bar), settings, mode switch

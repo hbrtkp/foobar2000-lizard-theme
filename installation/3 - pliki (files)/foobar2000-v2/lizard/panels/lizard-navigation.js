@@ -1,6 +1,6 @@
 // ==PREPROCESSOR==
 // @name "lizard: navigation"
-// @version "1.1.1"
+// @version "1.1.2"
 // @author "Hubert Kapuściński"
 // @import "%fb2k_profile_path%lizard\js\core.js"
 // @import "%fb2k_profile_path%lizard\js\nav.js"

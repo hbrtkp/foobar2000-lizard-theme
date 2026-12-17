@@ -25,7 +25,7 @@ var LIB = {
     items: [],          // what the current view shows: labels, cards or tiles, each with y and h
     total: 0,
     scroll: 0,
-    remember: {},       // scroll position of the lists, to come back to
+    remember: LZ.dict(),       // scroll position of the lists, to come back to
     filter: '',
     sel: -1,            // selected track (index in LIB.all)
     rows: {},           // album index -> track rows that were read
@@ -375,7 +375,7 @@ LIB.step = function () {
 
 // Artists, genres and record labels with the albums that belong to them.
 LIB.index = function () {
-    var byArtist = {}, byGenre = {}, byLabel = {}, i;
+    var byArtist = LZ.dict(), byGenre = LZ.dict(), byLabel = LZ.dict(), i;
     LIB.artists = [];
     LIB.genres = [];
     LIB.labels = [];
@@ -397,7 +397,7 @@ LIB.index = function () {
             byLabel[lk].tracks += a.count;
         }
     }
-    LIB.byKey = {};
+    LIB.byKey = LZ.dict();
     LIB.byStart = [];
     for (i = 0; i < LIB.albums.length; i++) {
         LIB.byKey[LIB.albums[i].key] = i;
@@ -413,7 +413,7 @@ LIB.index = function () {
     LIB.labels.sort(byName);
     LIB.dropLogos();         // the pictures of artists and labels are looked for again
     // release types, in the fixed order, with how many releases and how long
-    var byType = {};
+    var byType = LZ.dict();
     LIB.types = [];
     for (i = 0; i < LIB.TYPES.length; i++) LIB.types.push(byType[LIB.TYPES[i][0]] = { name: LIB.TYPES[i][1], key: LIB.TYPES[i][0], albums: [], tracks: 0, secs: 0 });
     for (i = 0; i < LIB.albums.length; i++) {
@@ -523,7 +523,7 @@ LIB.sealDiscs = function (a) {
     // fresh from the scan: a folder in which only some tracks have a disc number is one disc (the tags are
     // incomplete; the tracks without a number would stand under a heading of their own, "Disc 2", for no reason)
     if (d && d.length && d[0].dir !== undefined) {
-        var loose = {}, out = [];
+        var loose = LZ.dict(), out = [];
         for (i = 0; i < d.length; i++) if (!d[i].tagged) loose[d[i].dir] = true;
         for (i = 0; i < d.length; i++) {
             var prev = out[out.length - 1], x = d[i];
@@ -763,7 +763,7 @@ LIB.build = function () {
 LIB.open = function (view, artist, genre, type, album, label) {
     var typeName = '';
     for (var i = 0; i < LIB.TYPES.length; i++) if (LIB.TYPES[i][0] === type) typeName = LIB.TYPES[i][1];
-    var page = album && LIB.byKey && LIB.byKey.hasOwnProperty(album) ? LIB.albums[LIB.byKey[album]] : null;
+    var page = album && LIB.byKey && LZ.has(LIB.byKey, album) ? LIB.albums[LIB.byKey[album]] : null;
     LZ.cfg.lib = { view: view, artist: artist || '', genre: genre || '', type: type || '', typeName: typeName, album: album || '',
         albumName: page ? page.album : '', albumArtist: page ? page.artist : '', label: label || '' };
     LZ.cfg.place = 'lib';
@@ -889,11 +889,11 @@ LIB.plLoad = function (guid) {
         last.secs += len;
         secs += len;
     }
-    var distinct = {}, albums = 0;
+    var distinct = LZ.dict(), albums = 0;
     for (i = 0; i < groups.length; i++) {
         var g = groups[i];
         // an album that stands in the playlist in two places is still one album
-        if (!distinct.hasOwnProperty(g.key)) {
+        if (!LZ.has(distinct, g.key)) {
             distinct[g.key] = true;
             albums++;
         }
@@ -902,7 +902,7 @@ LIB.plLoad = function (guid) {
         if (LZ.isVarious(g.artist)) g.artist = various;
         g.artistLow = LZ.lower(g.artist);
         g.find = g.artistLow + ' ' + LZ.lower(g.album);
-        g.ai = LIB.byKey && LIB.byKey.hasOwnProperty(g.key) ? LIB.byKey[g.key] : -1;
+        g.ai = LIB.byKey && LZ.has(LIB.byKey, g.key) ? LIB.byKey[g.key] : -1;
     }
     try {
         mask = plman.GetPlaylistLockFilterMask(idx);
@@ -1008,7 +1008,7 @@ function on_playlist_items_selection_change() {
 LIB.plSelected = function () {
     var P = LIB.PL, out = [];
     if (!P) return out;
-    for (var k in P.sel) if (P.sel.hasOwnProperty(k) && P.sel[k] && +k < P.rows.length) out.push(+k);
+    for (var k in P.sel) if (LZ.has(P.sel, k) && P.sel[k] && +k < P.rows.length) out.push(+k);
     return out.sort(function (a, b) { return a - b; });
 };
 
@@ -1754,7 +1754,7 @@ LIB.specStep = function () {
                 // "12<tab>2026-11-27 21:15:03<tab>Artist": the plays of the track, when it was heard last, whose it is
                 var p = v.split('\t'), plays = parseInt(p[0], 10) || 0, when = /^\d/.test(p[1] || '') ? p[1] : '', who = p.slice(2).join(' ') || '?';
                 var tr = { pos: J.pos + i, ai: ai, plays: plays, at: when }, wk = LZ.lower(who);
-                var ar = J.artists.hasOwnProperty(wk) ? J.artists[wk] : (J.artists[wk] = { name: who, key: wk, plays: 0, at: '', tracks: [], best: tr });
+                var ar = LZ.has(J.artists, wk) ? J.artists[wk] : (J.artists[wk] = { name: who, key: wk, plays: 0, at: '', tracks: [], best: tr });
                 e.plays += plays;
                 if (when > e.at) e.at = when;
                 J.tracks.push(tr);
@@ -1777,14 +1777,14 @@ LIB.specStep = function () {
     J.rest.Dispose();
     J.rest = null;
     var list = [];
-    for (var k in J.hits) if (J.hits.hasOwnProperty(k)) list.push(J.hits[k]);
+    for (var k in J.hits) if (LZ.has(J.hits, k)) list.push(J.hits[k]);
     // newest first for the dated views; the order of the albums for Loved
     if (J.def.rank) {
         // the most played first - the albums, the tracks and the artists
         list.sort(function (p, q) { return q.plays - p.plays || p.ai - q.ai; });
         list.tracks = J.tracks.sort(function (p, q) { return q.plays - p.plays || p.pos - q.pos; });
         list.artists = [];
-        for (k in J.artists) if (J.artists.hasOwnProperty(k)) list.artists.push(J.artists[k]);
+        for (k in J.artists) if (LZ.has(J.artists, k)) list.artists.push(J.artists[k]);
         list.artists.sort(function (p, q) { return q.plays - p.plays || (p.key < q.key ? -1 : (p.key > q.key ? 1 : 0)); });
     } else list.sort(J.def.byDate ? function (p, q) { return p.at < q.at ? 1 : (p.at > q.at ? -1 : p.ai - q.ai); } : function (p, q) { return p.ai - q.ai; });
     if (!J.def.subset) for (i = 0; i < list.length; i++) list[i].only = null;
@@ -1853,13 +1853,13 @@ LIB.pageAlbum = function (st) {
         if (!fb.IsPlaying) return -1;
         key = LZ.albumDir(LZ.tf('$directory_path(%path%)').Eval()) + '\n' + LZ.lower(LZ.tf('%album%').Eval());
         // a track that is not in the library has a page all the same: put together from the playlist it plays from
-        if (!LIB.byKey.hasOwnProperty(key)) return LIB.guestFor(key, -1);
+        if (!LZ.has(LIB.byKey, key)) return LIB.guestFor(key, -1);
         // the album is in the library but the playing track is not among its tracks: the library was read
         // before all files of the folder were there. Until it has been read again the page is put together
         // from what the library has and what the playlist has, so the playing track is on it in any case.
         if (!LIB.holdsPlaying(LIB.byKey[key])) return LIB.guestFor(key, LIB.byKey[key]);
     }
-    return LIB.byKey.hasOwnProperty(key) ? LIB.byKey[key] : -1;
+    return LZ.has(LIB.byKey, key) ? LIB.byKey[key] : -1;
 };
 // Whether the playing track is one of the tracks of an album of the library (asked once per track).
 LIB.held = { sig: '', yes: true };
@@ -1923,7 +1923,7 @@ LIB.guestFor = function (key, ai) {
     at.push(-1);
     var tags = LIB.evalRows(part, ['$num(%discnumber%,3)$num(%tracknumber%,6)', '%filename_ext%', '%path%|%subsong%']), order = [], seen = {};
     for (i = 0; i < tags.length; i++) {
-        if (seen.hasOwnProperty(tags[i][2])) continue;      // a track that is there twice is on the page once
+        if (LZ.has(seen, tags[i][2])) continue;      // a track that is there twice is on the page once
         seen[tags[i][2]] = true;
         order.push(i);
     }
@@ -2007,7 +2007,7 @@ LIB.moreFrom = function (ai) {
 //     tracks of Recently added (only those tracks, not the rest of their albums).
 // Returns { all, label } or { all: false, albums: [album numbers], only: { album: [track numbers] }, label }.
 LIB.context = function () {
-    var st = LIB.state(), albums = [], only = {}, seen = {}, i, k;
+    var st = LIB.state(), albums = [], only = LZ.dict(), seen = LZ.dict(), i, k;
     var whole = st.view === 'albums' || st.view === 'folders' || (st.view === 'artists' && !st.artist) ||
         (st.view === 'genres' && !st.genre) || (st.view === 'releases' && !st.type);
     if (whole && !LIB.filter) return { all: true, label: LZ.t('nav.' + st.view) };
@@ -2144,7 +2144,7 @@ LIB.inOrder = function () {
 LIB.ask = function () {
     if (!LIB.ready) return;
     var a = LZ.LibAsk.take();
-    if (!a || !LIB.byKey.hasOwnProperty(a.album)) return;
+    if (!a || !LZ.has(LIB.byKey, a.album)) return;
     var ai = LIB.byKey[a.album], rows = LIB.tracks(ai), at = -1;
     for (var i = 0; a.id && i < rows.length; i++) if (rows[i].id === a.id) at = i;
     if (LIB.state().album !== a.album || LIB.state().view !== 'album') {
@@ -2295,14 +2295,16 @@ LIB.typeIcon = function (gr, kind, x, y, d, col) {
 // of the same artist.
 LIB.pageButton = function (gr, id, icon, label, x, y, primary, lit, action, tip) {
     var c = LZ.c, s = LZ.s, h = s(36), hov = LIB.hit.hover === id;
-    var w = label ? Math.ceil(LZ.width(label, LZ.F.strong)) + s(54) : s(44);
+    var w = label ? Math.ceil(LZ.width(label, LZ.F.strong)) + s(54) : s(LIB.pgTight ? 36 : 44);
+    // (a page too narrow even for the icons: Play and the menu stay, what does not fit between them is left out)
+    if (LIB.pgRight && id !== 'pgplay' && x + w > LIB.pgRight - (id === 'pgmore' ? 0 : s(40))) return 0;
     var on = primary || lit;
     LZ.rrect(gr, x, y, w, h, s(8), on ? (hov ? c.green : c.greenBg) : (hov ? c.hover : c.raise), on ? c.greenBd : c.border);
     var col = on ? (hov ? c.panel : c.greenTx) : c.strong;
     LZ.icon(gr, icon, 11, col, x + (label ? s(10) : 0), y, label ? s(26) : w, h);
     if (label) LZ.text(gr, label, LZ.F.strong, col, x + s(38), y, w - s(46), h, 0);
     LIB.hit.add(id, x, y, w, h, { click: action, tip: tip || '' });
-    return w + s(10);
+    return w + s(LIB.pgTight ? 4 : 10);
 };
 
 // Sets the rating of one track (kept where the plays are counted: the playback
@@ -2378,9 +2380,15 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
         }
     }
     // actions
-    var bx = tx, by = cy + s(160) + (up ? s(4) : 0);
-    bx += LIB.pageButton(gr, 'pgplay', LZ.I.play, LZ.t('lib.play'), bx, by, true, false, function () { LIB.play(ai, 0); });
-    bx += LIB.pageButton(gr, 'pgshuf', LZ.I.shuffle, LZ.t('play.shuffle'), bx, by, false, !!LZ.cfg.shuffle || plman.PlaybackOrder >= 3, function () {
+    // (in a narrow panel, or at a large scale of Windows, the row is longer than the page is wide: then the
+    // three buttons in the middle lose their words, and Play too if need be - an icon, with the word as its tip)
+    var bx = tx, by = cy + s(160) + (up ? s(4) : 0), words = [LZ.t('lib.play'), LZ.t('play.shuffle'), LZ.t('play.repeat'), LZ.t('queue.addTrack')];
+    var bw = function (t) { return (t ? Math.ceil(LZ.width(t, LZ.F.strong)) + s(54) : s(44)) + s(10); };
+    var bare = bw(words[0]) + bw(words[1]) + bw(words[2]) + bw(words[3]) + s(44) <= tw ? 0 : (bw(words[0]) + 3 * bw('') + s(44) <= tw ? 1 : 2);
+    LIB.pgTight = bare > 1 && 4 * bw('') + s(44) > tw;      // closer together when even the icons are too many
+    LIB.pgRight = bare > 1 ? tx + tw : 0;
+    bx += LIB.pageButton(gr, 'pgplay', LZ.I.play, bare > 1 ? '' : words[0], bx, by, true, false, function () { LIB.play(ai, 0); }, bare > 1 ? words[0] : '');
+    bx += LIB.pageButton(gr, 'pgshuf', LZ.I.shuffle, bare ? '' : words[1], bx, by, false, !!LZ.cfg.shuffle || plman.PlaybackOrder >= 3, function () {
         // a switch: on mixes this album, off goes back to playing in order
         if (plman.PlaybackOrder >= 3) {
             plman.PlaybackOrder = 0;        // foobar2000's own shuffle was on: lizard's replaces it
@@ -2409,19 +2417,21 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
         }
         LZ.saveCfg();
         window.Repaint();
-    });
+    }, bare ? words[1] : '');
     var order = plman.PlaybackOrder;
-    bx += LIB.pageButton(gr, 'pgrepeat', order === 2 ? LZ.I.repeatOne : LZ.I.repeat, LZ.t('play.repeat'), bx, by, false, order === 1 || order === 2, function () {
+    bx += LIB.pageButton(gr, 'pgrepeat', order === 2 ? LZ.I.repeatOne : LZ.I.repeat, bare ? '' : words[2], bx, by, false, order === 1 || order === 2, function () {
         // three positions, like the button of the player bar: off, the playing list, this track
         plman.PlaybackOrder = order === 1 ? 2 : (order === 2 ? 0 : 1);
         window.Repaint();
     }, LZ.t(order === 2 ? 'tip.repeatTrack' : (order === 1 ? 'tip.repeat' : 'tip.repeatOff')));
-    bx += LIB.pageButton(gr, 'pgqueue', LZ.I.queueAdd, LZ.t('queue.addTrack'), bx, by, false, false, function () {
+    bx += LIB.pageButton(gr, 'pgqueue', LZ.I.queueAdd, bare ? '' : words[3], bx, by, false, false, function () {
         var list = LIB.handles(ai);
         LZ.Queue.add(list);
         list.Dispose();
-    });
+    }, bare ? words[3] : '');
     LIB.pageButton(gr, 'pgmore', LZ.I.more, '', bx, by, false, false, function (mx, my) { LIB.menu(ai, undefined, mx, my); }, LZ.t('tip.more'));
+    LIB.pgTight = false;
+    LIB.pgRight = 0;
 
     // column titles
     var top = y + hero, lh = s(36), rh = s(34), px = x + s(24), right = x + w - s(24);
@@ -2466,6 +2476,7 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
     var first = Math.max(0, Math.floor(LIB.scroll / rh)), last = Math.min(rows.length - 1, Math.floor((LIB.scroll + areaH) / rh));
     if (heads) first = Math.max(0, first - heads.length);
     gr.PushLayer(x + 1, ry0, w - 2, areaH);
+    LIB.hit.within(ry0, ry0 + areaH);
     for (i = first; i <= last; i++) {
         var dk = heads ? LIB.discOf(a, i) : -1;
         var r = rows[i], ry = ry0 + (i + dk + 1) * rh - LIB.scroll, rid = 'pg' + i, gi = a.start + i;
@@ -2513,6 +2524,7 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
         LZ.chip(gr, r.codec.split(' ')[0] || '?', codecX, ry + (rh - s(18)) / 2, r.lossless ? 'g' : 'y');
         LZ.text(gr, r.length, LZ.F.mono, c.muted, timeX, ry, timeW, rh, 1);
     }
+    LIB.hit.within();
     gr.PopLayer();
 
     // more albums of the artist, always at the bottom edge of the page
@@ -2542,7 +2554,7 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
 // A tile of an artist or of a record label shows a picture file named like it: data\artists\<name>.jpg,
 // data\labels\<name>.png (also .jpeg, .gif). The file is looked for once; without one the tile shows the
 // cover of the newest album. The files are put there by hand or by LIB.Pics below.
-LIB.logos = {};
+LIB.logos = LZ.dict();
 LIB.logoKept = [];                  // the ids whose pictures are in memory, oldest first
 LIB.LOGO_MAX = 120;
 LIB.PIC_EXT = ['.png', '.jpg', '.jpeg', '.gif'];
@@ -2563,7 +2575,7 @@ LIB.dropLogos = function () {
         var was = LIB.logos[LIB.logoKept[i]];
         if (was && was.Dispose) was.Dispose();
     }
-    LIB.logos = {};
+    LIB.logos = LZ.dict();
     LIB.logoKept = [];
 };
 LIB.picBase = function (kind, name) {
@@ -2571,7 +2583,7 @@ LIB.picBase = function (kind, name) {
 };
 LIB.picture = function (kind, ref) {
     var id = kind + '|' + ref.key;
-    if (LIB.logos.hasOwnProperty(id)) return LIB.logos[id];
+    if (LZ.has(LIB.logos, id)) return LIB.logos[id];
     var base = LIB.picBase(kind, ref.name), img = null;
     for (var i = 0; i < LIB.PIC_EXT.length && !img; i++) if (utils.IsFile(base + LIB.PIC_EXT[i])) img = utils.LoadImage(base + LIB.PIC_EXT[i]);
     LIB.keepLogo(id, img);
@@ -2606,7 +2618,7 @@ LIB.Pics = {
     GAP: 1100, AGAIN: 30 * 86400, SOON: 3600, MAXQ: 40, WAIT: 30000, DLWAIT: 45000, OFF: 900, PAUSE: 120,
     file: LZ.dataDir + 'pictures.json',
     known: null, queue: [], job: null, task: 0, then: null, lastMB: 0, guard: 0, unsaved: 0, dl: '', fails: 0, pause: 0, badToken: '',
-    host: '', why: '', seen: null, req: null, off: {}, bad: {}, late: {}, xhr: null, noPull: false,
+    host: '', why: '', seen: null, req: null, off: LZ.dict(), bad: LZ.dict(), late: LZ.dict(), xhr: null, noPull: false,
     cur: null, coverQ: [], probeBusy: null, probeTimer: 0, has: null, hasNew: 0, saveTimer: 0, moreTimer: 0
 };
 // Whose server it is: the pictures and the answers of one source fail together.
@@ -2634,11 +2646,11 @@ LIB.Pics.fresh = function () {
     if (P.seen !== null) {
         P.pause = 0;
         P.fails = 0;
-        P.off = {};
-        P.bad = {};
+        P.off = LZ.dict();
+        P.bad = LZ.dict();
         P.xhrAt = 0;
         P.noPull = false;
-        for (k in P.load()) if (P.known.hasOwnProperty(k) && P.known[k].s === 'net') delete P.known[k];
+        for (k in P.load()) if (LZ.has(P.known, k) && P.known[k].s === 'net') delete P.known[k];
     }
     P.seen = LZ.cfg.pics;
 };
@@ -2649,7 +2661,7 @@ LIB.Pics.token = function () {
 };
 LIB.Pics.cfg = function () { return LZ.cfg.pics || { on: false, discogs: '' }; };
 LIB.Pics.load = function () {
-    if (!this.known) this.known = LZ.readJSON(this.file, {}) || {};
+    if (!this.known) this.known = LZ.fitting(LZ.readJSON(this.file, null), { s: 's', t: 'n' });
     return this.known;
 };
 LIB.Pics.save = function () {
@@ -3231,7 +3243,7 @@ LIB.Pics.coverId = function (a) {
 };
 // Albums that are known to have a cover of their own: { name: day it was seen } (data\covers.json).
 LIB.Pics.hasSet = function () {
-    if (!this.has) this.has = LZ.readJSON(LZ.dataDir + 'covers.json', {}) || {};
+    if (!this.has) this.has = LZ.fitting(LZ.readJSON(LZ.dataDir + 'covers.json', null), 'n');
     return this.has;
 };
 LIB.Pics.saveHas = function () {
@@ -3288,7 +3300,7 @@ LIB.Pics.probeEnd = function () {
 };
 // The next album without a cover, as something to ask about.
 LIB.Pics.nextCover = function () {
-    var P = this, q, a, handle, ids, i, arts = [], seen = {};
+    var P = this, q, a, handle, ids, i, arts = [], seen = LZ.dict();
     while (P.coverQ.length) {
         q = P.coverQ.shift();
         a = LIB.albums[q.ai];

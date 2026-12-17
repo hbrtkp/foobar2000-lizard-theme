@@ -248,7 +248,9 @@ function on_paint(gr) {
         NP.paintUpNext(gr, x, y, iw, bottom);       // the list cuts itself off at the bottom
     } else {
         gr.PushLayer(x0 + 1, y, cw - 2, Math.max(0, bottom - y));
+        NP.hit.within(y, Math.max(y, bottom));
         NP.paintInfo(gr, x, y, iw, bottom, info);
+        NP.hit.within();
         gr.PopLayer();
     }
 }
@@ -269,7 +271,7 @@ NP.queueArtAsked = {};
 NP.queueArtTimer = 0;
 NP.queueArt = function () {
     NP.queueArtTimer = 0;
-    var want = [], seen = {};
+    var want = [], seen = LZ.dict();
     for (var i = 0; i < NP.queue.length && want.length < 30; i++) {
         var e = NP.queue[i];
         if (!e.art || seen[e.art] || NP.queueArtAsked[e.art]) continue;
@@ -310,7 +312,7 @@ NP.sideCount = function () {
 
 NP.selList = function () {
     var out = [];
-    for (var k in NP.sel) if (NP.sel.hasOwnProperty(k) && NP.sel[k]) out.push(parseInt(k, 10));
+    for (var k in NP.sel) if (LZ.has(NP.sel, k) && NP.sel[k]) out.push(parseInt(k, 10));
     return out.sort(function (a, b) { return a - b; });
 };
 
@@ -540,6 +542,7 @@ NP.paintUpNext = function (gr, x, y, w, bottom) {
     if (viewH <= 0) return;
     var first = Math.floor(L.scroll / rh), last = Math.min(L.count - 1, Math.floor((L.scroll + viewH) / rh)), rw = w - bar;
     gr.PushLayer(x - s(6), y, w + s(12), viewH);
+    NP.hit.within(y, y + viewH);
     for (var i = first; i <= last; i++) {
         var it = NP.listRow(i), ry = y + i * rh - L.scroll, id = 'nl' + i, playing = i === L.at, hov = NP.hit.hover === id;
         if (playing) LZ.rrect(gr, x - s(4), ry + 1, rw + s(8), rh - 2, s(7), c.greenBg, null);
@@ -556,6 +559,7 @@ NP.paintUpNext = function (gr, x, y, w, bottom) {
             dbl: (function (k) { return function () { NP.playRow(k); }; })(i)
         });
     }
+    NP.hit.within();
     gr.PopLayer();
     LZ.scrollbar(gr, x + w - s(4), y, viewH, viewH, total, L.scroll);
 };
@@ -585,7 +589,7 @@ NP.extData = null;
 NP.ext = function (info) {
     var key = LZ.tf('%path%|%subsong%').EvalWithMetadb(info.handle);
     if (key === NP.extKey && NP.extData) return NP.extData;
-    var out = {}, k, i, v;
+    var out = LZ.dict(), k, i, v;
     for (k in NP.EXT) {
         if (!NP.EXT.hasOwnProperty(k)) continue;
         out[k] = '';
@@ -747,6 +751,7 @@ NP.paintSide = function (gr, mode, x, y, w, bottom) {
     NP.sideViewH = viewH;
     var bar = total > viewH ? s(12) : 0, first = Math.floor(S.scroll / rh), last = Math.min(S.rows.length - 1, Math.floor((S.scroll + viewH) / rh));
     gr.PushLayer(x - s(6), y, w + s(12), viewH);
+    NP.hit.within(y, y + viewH);
     for (var i = first; i <= last; i++) {
         var r = S.rows[i], ry = y + i * rh - S.scroll, id = 'sd' + i, hov = NP.hit.hover === id, playing = r.id === nowId;
         if (NP.sel[i]) LZ.rrect(gr, x - s(4), ry + 1, w + s(8) - bar, rh - 2, s(7), c.sel, null);
@@ -778,6 +783,7 @@ NP.paintSide = function (gr, mode, x, y, w, bottom) {
             });
         }
     }
+    NP.hit.within();
     gr.PopLayer();
     LZ.scrollbar(gr, x + w - s(4), y, viewH, viewH, total, S.scroll);
 };
@@ -947,6 +953,7 @@ NP.paintOutput = function (gr, x0, y0, cw, ch) {
     var total = o.list.length * rh, bar = total > viewH ? s(12) : 0;
     o.scroll = LZ.clamp(o.scroll, 0, Math.max(0, total - viewH));
     gr.PushLayer(x0 + s(9), top, cw - s(18), viewH);
+    NP.hit.within(top, top + viewH);
     for (var i = 0; i < o.list.length; i++) {
         var ry = top + i * rh - o.scroll;
         if (ry + rh < top || ry > top + viewH) continue;
@@ -980,6 +987,7 @@ NP.paintOutput = function (gr, x0, y0, cw, ch) {
             NP.closeOutput();
         }; })(d), tip: String(d.name || '') });
     }
+    NP.hit.within();
     gr.PopLayer();
     LZ.scrollbar(gr, x + w - s(6), top, viewH, viewH, total, o.scroll);
 };
@@ -1109,6 +1117,7 @@ NP.paintPicker = function (gr, x0, y0, cw, ch) {
     for (i = 0; i < rows.length; i++) total += rows[i].label ? labelH : p.rowH;
     p.scroll = LZ.clamp(p.scroll, 0, Math.max(0, total - p.listH));
     gr.PushLayer(x0 + 1, p.listTop, cw - 2, p.listH);
+    NP.hit.within(p.listTop, p.listTop + p.listH);
     var ry = p.listTop - p.scroll;
     for (i = 0; i < rows.length; i++) {
         var rh = rows[i].label ? labelH : p.rowH;
@@ -1119,6 +1128,7 @@ NP.paintPicker = function (gr, x0, y0, cw, ch) {
         ry += rh;
     }
     if (!shown.length) LZ.para(gr, LZ.t(p.filter ? 'pick.noMatch' : 'heart.none'), LZ.F.body, c.muted, x + s(4), ry + s(4), w, s(40));
+    NP.hit.within();
     gr.PopLayer();
     LZ.scrollbar(gr, x0 + cw - s(9), p.listTop, p.listH, p.listH, total, p.scroll);
 

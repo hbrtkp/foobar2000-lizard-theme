@@ -57,6 +57,7 @@ PB.logPath = function (month) {
 };
 
 PB.sessionPath = LZ.dataDir + 'session.json';
+PB.SESSION_SHAPE = { key: 's', ts: 'n', listened: 'n', length: 'n', saved: 'n', paused: 'b' };
 
 PB.trackKey = function (handle) {
     return LZ.tf('%path%|%subsong%').EvalWithMetadb(handle);
@@ -230,8 +231,8 @@ PB.saveSession = function () {
 };
 
 PB.restoreSession = function () {
-    var saved = LZ.readJSON(PB.sessionPath, null);
-    if (saved) utils.RemovePath(PB.sessionPath);
+    var saved = LZ.readShaped(PB.sessionPath, PB.SESSION_SHAPE, null);
+    if (utils.IsFile(PB.sessionPath)) utils.RemovePath(PB.sessionPath);
     var np = fb.IsPlaying ? fb.GetNowPlaying() : null;
     if (saved && saved.key && np && PB.trackKey(np) === saved.key) {
         // same track is still playing: continue counting (plus the moment in between)
@@ -330,7 +331,7 @@ PB.saveWave = function () {
 };
 
 // Low-pass at 250 Hz and high-pass at 4 kHz (Butterworth, second order) for a sample rate; worked out once per rate.
-PB.filterCache = {};
+PB.filterCache = LZ.dict();
 PB.bandFilters = function (sr) {
     if (PB.filterCache[sr]) return PB.filterCache[sr];
     var make = function (freq, high) {
@@ -989,12 +990,18 @@ function on_paint(gr) {
     // buttons and progress bar sit in the middle of the card; with the waveform the row below is taller
     var waveOn = !!(LZ.cfg.waveform && PB.wave && fb.PlaybackLength > 0);
     var cy = y0 + (waveOn ? s(10) : Math.round((ch - bs - s(12) - s(20)) / 2)), centre = Math.round(midX + midW / 2);
-    PB.btn(gr, 'shuffle', LZ.I.shuffle, centre - s(126), cy, bs, PB.shuffleOn(), false, PB.toggleShuffle, PB.shuffleTip());
-    PB.btn(gr, 'prev', LZ.I.prev, centre - s(68), cy, bs, false, false, function () { fb.Prev(); }, LZ.t('tip.prev'));
+    // (a narrow window - half a screen at a large scale of Windows - leaves the middle less than the five
+    // buttons take: they move closer together, and below that Shuffle and Repeat are left out; both are in
+    // the menu of the playing track and on its page)
+    // (Play is 60 wide and the others 38: 52 between the middles is as close as they can stand, 68 is the design)
+    var span = midW - bs, few = span < s(184), tf = few ? 0 : LZ.clamp((span - s(184)) / s(68), 0, 1);
+    var near = Math.round(s(52) + s(16) * tf), far = Math.round(s(92) + s(34) * tf);
+    if (!few) PB.btn(gr, 'shuffle', LZ.I.shuffle, centre - far, cy, bs, PB.shuffleOn(), false, PB.toggleShuffle, PB.shuffleTip());
+    PB.btn(gr, 'prev', LZ.I.prev, centre - near, cy, bs, false, false, function () { fb.Prev(); }, LZ.t('tip.prev'));
     PB.btn(gr, 'play', fb.IsPlaying && !fb.IsPaused ? LZ.I.pause : LZ.I.play, centre, cy, bs, false, true,
         function () { fb.PlayOrPause(); }, LZ.t('tip.play'));
-    PB.btn(gr, 'next', LZ.I.next, centre + s(68), cy, bs, false, false, function () { fb.Next(); }, LZ.t('tip.next'));
-    PB.btn(gr, 'repeat', order === 2 ? LZ.I.repeatOne : LZ.I.repeat, centre + s(126), cy, bs, order === 1 || order === 2, false,
+    PB.btn(gr, 'next', LZ.I.next, centre + near, cy, bs, false, false, function () { fb.Next(); }, LZ.t('tip.next'));
+    if (!few) PB.btn(gr, 'repeat', order === 2 ? LZ.I.repeatOne : LZ.I.repeat, centre + far, cy, bs, order === 1 || order === 2, false,
         PB.cycleRepeat, LZ.t(order === 2 ? 'tip.repeatTrack' : 'tip.repeat'));
 
     var len = fb.PlaybackLength, pos = PB.seek.drag ? PB.seek.pos * len : fb.PlaybackTime;
@@ -1027,7 +1034,8 @@ function on_paint(gr) {
 
     // ---- right: output device as an icon button (its name is in the tooltip and the menu), then the volume
     var rx = x0 + cw - s(16), ry = y0 + (ch - s(34)) / 2, kr = s(6);
-    var vw = s(120);
+    // (the volume takes what the right third has, down to a short slider: it may not reach under the buttons of the middle)
+    var vw = LZ.clamp(x0 + cw - (midX + midW) - s(16) - s(46) - s(8), s(40), s(120));
     rx -= vw;
     PB.vol.x = rx;
     PB.vol.y = ry;
