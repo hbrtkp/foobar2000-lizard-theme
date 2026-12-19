@@ -732,14 +732,14 @@ ST.paintHealth = function (gr, x, y, w) {
     if (lib.added && lib.added.length) {
         var vals = lib.added.map(function (a) { return a[1]; });
         var labs = lib.added.map(function (a, k) { return k % 3 === 0 ? a[0].substr(2, 2) + '/' + a[0].substr(5, 2) : ''; });
-        ST.vbars(gr, rx + s(10), y + hdr + s(14), cw - s(24), r2 - hdr - s(28), vals, labs, -1, -1, true);
+        ST.vbars(gr, rx + s(10), y + hdr + s(14), cw - s(24), r2 - hdr - s(28), vals, labs, -1, -1, true, 'add');
     } else {
         LZ.para(gr, LZ.t('h.noAdded'), LZ.F.body, c.muted, rx + s(16), y + hdr + s(14), cw - s(32), s(80));
     }
     hdr = ST.cardWithHeader(gr, tx, y, cw, r2, LZ.t('h.decades'));
     var dec = lib.decades.slice(-8);
     ST.vbars(gr, tx + s(10), y + hdr + s(14), cw - s(24), r2 - hdr - s(28), dec.map(function (d) { return d[1]; }),
-        dec.map(function (d) { return "'" + d[0].substr(2); }), -1, -1, true);
+        dec.map(function (d) { return "'" + d[0].substr(2); }), -1, -1, true, 'dec');       // (each chart of a page names its bars its own way)
     y += r2 + gap;
 
     // the rest of the page: release types, artists with the most tracks, how long the tracks are
@@ -1025,7 +1025,38 @@ function on_paint(gr) {
         ST.queueRepaint();
     }
     LZ.scrollbar(gr, fx + fw - s(10), top + s(6), viewH - s(12), viewH, ST.contentH, ST.scroll);
+    if (ST.about) {
+        // About lizard: a card in the middle of the page; a click beside it closes it
+        var aw = Math.min(s(440), fw - s(24)), ah = Math.min(LZ.About.height(), fh - s(24));
+        var ax = fx + Math.round((fw - aw) / 2), ay = fy + Math.round((fh - ah) / 2);
+        ST.hit.add('about', 0, 0, ST.w, ST.h, { click: ST.closeAbout });
+        LZ.rrect(gr, ax + s(2), ay + s(4), aw, ah, s(10), LZ.mix(c.bg, LZ.hex('#000000'), 0.14), null);
+        LZ.rrect(gr, ax, ay, aw, ah, s(8), c.inset, c.border);
+        ST.hit.add('aboutcard', ax, ay, aw, ah, { click: function () {} });
+        LZ.About.paint(gr, ST.hit, ax, ay, aw, ah, ST.closeAbout);
+    }
 }
+
+ST.about = false;
+ST.openAbout = function () {
+    ST.about = true;
+    window.Repaint();
+};
+ST.closeAbout = function () {
+    ST.about = false;
+    window.Repaint();
+};
+LZ.About.host = ST.openAbout;
+LZ.on('notify', function (name) {
+    if (name === 'aboutOpen') {
+        LZ.notify('aboutAck');
+        ST.openAbout();
+    }
+    if (name === 'aboutClose' && ST.about) ST.closeAbout();
+});
+LZ.on('key', function (vkey) {
+    if (ST.about && vkey === 27) ST.closeAbout();
+});
 
 // ---------------------------------------------------------------- input
 
@@ -1044,6 +1075,7 @@ function on_mouse_lbtn_up(x, y) {
 }
 
 function on_mouse_wheel(step) {
+    if (ST.about) return;           // About is over the page: the page stays where it is
     // over a long list: scroll the list; anywhere else: scroll the page
     for (var k in ST.lists) {
         var L = ST.lists[k];

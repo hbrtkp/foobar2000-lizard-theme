@@ -398,6 +398,7 @@ TB.commands = function () {
         out.push({ title: LZ.t('nav.' + views[i]), sub: LZ.t('nav.library'), icon: LZ.VIEWS[views[i]].icon, run: (function (v) { return function () {
             if (v === 'history' || v === 'loved') {
                 // these two are lists of the panel on the right
+                LZ.notify('aboutClose');
                 LZ.cfg.side = v;
                 LZ.cfg.place = 'side';
                 LZ.cfg.npCollapsed = false;

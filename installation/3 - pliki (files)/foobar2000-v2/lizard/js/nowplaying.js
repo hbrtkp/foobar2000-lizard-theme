@@ -149,6 +149,10 @@ function on_paint(gr) {
         NP.paintOutput(gr, x0, y0, cw, ch);
         return;
     }
+    if (NP.about) {
+        LZ.About.paint(gr, NP.hit, x0, y0, cw, ch, NP.closeAbout);
+        return;
+    }
     var playing = fb.IsPlaying;
     var mode = LZ.cfg.side, sideCount = mode === 'queue' ? NP.queue.length : (NP.side ? NP.side.rows.length : 0);
     var headLabel = mode ? LZ.t('nav.' + mode) + (sideCount ? '  \u00B7  ' + sideCount : '') : (playing ? LZ.t('np.title') : LZ.t('np.selected'));
@@ -907,13 +911,36 @@ NP.applyWidth = function () {
 
 // something drawn over the panel (the playlist picker, the list of output devices) opens a folded panel
 NP.overlay = function () {
-    return NP.pick || NP.out;
+    return NP.pick || NP.out || NP.about;
 };
 
 // ---------------------------------------------------------------- output devices
 
 // Opened by the device button of the player bar: the devices foobar2000 can play
 // through, in the look of the theme. A click chooses one.
+// About lizard (the settings menu of any panel): the panel shows it in place of its own content.
+NP.about = false;
+NP.openAbout = function () {
+    if (NP.pick) NP.closePicker();
+    if (NP.out) NP.closeOutput();
+    NP.about = true;
+    NP.aboutSide = LZ.cfg.side || '';           // what the panel was set to when About opened
+    NP.aboutFolded = !!LZ.cfg.npCollapsed;
+    NP.hit.reset();
+    NP.applyWidth();
+    LZ.notify('aboutState', 1);
+    window.Repaint();
+};
+NP.closeAbout = function () {
+    if (!NP.about) return;
+    NP.about = false;
+    NP.hit.reset();
+    NP.applyWidth();
+    LZ.notify('aboutState', 0);
+    window.Repaint();
+};
+LZ.About.host = NP.openAbout;
+
 NP.out = null;
 NP.openOutput = function () {
     var list = [];
@@ -921,6 +948,7 @@ NP.openOutput = function () {
         list = JSON.parse(fb.GetOutputDevices());
     } catch (e) {}
     if (NP.pick) NP.closePicker();
+    if (NP.about) NP.closeAbout();
     NP.out = { list: list, scroll: 0 };
     NP.hit.reset();
     NP.applyWidth();
@@ -1004,6 +1032,7 @@ NP.openPicker = function () {
     var h = fb.GetNowPlaying();
     if (!h) return;
     if (NP.out) NP.closeOutput();
+    if (NP.about) NP.closeAbout();
     NP.pick = { handle: h, info: LZ.trackInfo(h), list: LZ.Pick.targets(h), filter: '', scroll: 0, listTop: 0, listH: 0, rowH: LZ.s(34) };
     NP.pick.recent = LZ.Pick.recent(NP.pick.list);
     NP.applyWidth();        // a folded panel opens for the picker
@@ -1184,6 +1213,10 @@ LZ.on('key', function (vkey) {
         if (vkey === 27) NP.closeOutput();
         return;
     }
+    if (NP.about) {
+        if (vkey === 27) NP.closeAbout();
+        return;
+    }
     if (NP.selKey(vkey)) return;
     NP.pickKey(vkey);
 });
@@ -1226,6 +1259,12 @@ LZ.on('notify', function (name) {
         if (NP.pick) NP.closePicker();
         else NP.openPicker();
     }
+    if (name === 'aboutOpen') {
+        LZ.notify('aboutAck');
+        NP.openAbout();
+    }
+    // Now playing, Queue, History or Loved was chosen in another panel: About gives the panel back
+    if (name === 'aboutClose') NP.closeAbout();
     if (name === 'outOpen') {
         // the device button is a switch as well
         LZ.notify('outAck');
@@ -1275,6 +1314,10 @@ function on_mouse_rbtn_up(x, y) {
     }
     if (NP.out) {
         NP.closeOutput();
+        return true;
+    }
+    if (NP.about) {
+        NP.closeAbout();
         return true;
     }
     // a row of History / Loved has its own menu
@@ -1353,6 +1396,8 @@ function on_output_device_changed() {
 }
 
 LZ.on('config', function () {
+    // the panel was asked to fold, to open or to show another list (wherever that was chosen): About is closed
+    if (NP.about && ((LZ.cfg.side || '') !== NP.aboutSide || !!LZ.cfg.npCollapsed !== NP.aboutFolded)) NP.closeAbout();
     NP.updateTimer();
     NP.applyWidth();
     if ((LZ.cfg.side || '') !== NP.sideMode) NP.applySide();

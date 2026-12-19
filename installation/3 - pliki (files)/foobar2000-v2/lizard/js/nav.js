@@ -32,8 +32,16 @@ NAV.loadQueue = function () {
 // A click on Queue, History or Loved opens the panel on the right with that list. A
 // second click on the same one folds the panel away again and goes to Now playing.
 NAV.side = function (mode) {
+    // (About lizard is shown by that panel: whoever asks for one of its lists, or for Now playing, has done with it)
+    var overList = NAV.aboutOpen;
+    LZ.notify('aboutClose');
     if (mode && LZ.cfg.side === mode && !LZ.cfg.npCollapsed && !NAV.stats) {
-        NAV.nowPlaying();
+        // (About lay over that very list: the click brings the list back, it does not fold the panel)
+        if (overList) {
+            window.Repaint();
+            return;
+        }
+        NAV.nowPlaying(true);
         return;
     }
     LZ.cfg.side = mode;
@@ -49,13 +57,18 @@ NAV.showQueue = function () { NAV.side('queue'); };
 // Opens the playlist that is playing and scrolls to the playing track. Columns UI
 // has a command for exactly this ("Activate now playing"); selecting the track
 // by script is the fallback and may not scroll the list.
-NAV.nowPlaying = function () {
+// The panel on the right goes with it, as with Queue, History and Loved: the click slides the panel out, a
+// second click (already on Now playing, panel open) folds it away again. fold === true: fold it at once -
+// the second click on Queue, History or Loved, which leads here.
+NAV.nowPlaying = function (fold) {
+    var over = NAV.aboutOpen;       // About lay over the panel: the click brings Now playing back
+    LZ.notify('aboutClose');
+    var ap = plman.ActivePlaylist, here = !LZ.cfg.side && !over && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === plman.PlayingPlaylist));
     LZ.cfg.side = '';
     LZ.cfg.place = 'lib';
-    // with the library browser installed, "Now playing" is the page of the playing album;
-    // it gets the room of the panel on the right, which folds away
+    LZ.cfg.npCollapsed = fold === true ? true : (here ? !LZ.cfg.npCollapsed : false);
+    // with the library browser installed, "Now playing" is the page of the playing album
     if (LZ.hasLibraryLayout()) {
-        LZ.cfg.npCollapsed = true;
         LZ.showLibrary('playing');
         window.Repaint();
         return;
@@ -415,7 +428,7 @@ NAV.paintRail = function (gr) {
     }
     var ap = plman.ActivePlaylist, bIdx = LZ.browseIndex();
     var browsing = !NAV.away && ap >= 0 && ap === bIdx, playing = plman.PlayingPlaylist;
-    y += NAV.railItem(gr, 'np', 'home', LZ.t('nav.nowPlaying'), x, y, iw, !LZ.cfg.side && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === playing && !browsing)), NAV.nowPlaying);
+    y += NAV.railItem(gr, 'np', 'home', LZ.t('nav.nowPlaying'), x, y, iw, !LZ.cfg.side && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === playing && !browsing)), function () { NAV.nowPlaying(); });
     y += NAV.railItem(gr, 'queue', 'queue', LZ.t('nav.queue') + (NAV.queueCount ? ' (' + NAV.queueCount + ')' : ''), x, y, iw, LZ.cfg.side === 'queue', NAV.showQueue);
     y += NAV.railItem(gr, 'history', 'history', LZ.t('nav.history'), x, y, iw, LZ.cfg.side === 'history', function () { NAV.side('history'); });
     y += NAV.railItem(gr, 'loved', 'heart', LZ.t('nav.loved'), x, y, iw, LZ.cfg.side === 'loved', function () { NAV.side('loved'); });
@@ -480,7 +493,7 @@ function on_paint(gr) {
     var playing = plman.PlayingPlaylist;
 
     y += NAV.section(gr, LZ.t('nav.listen'), x, y, iw);
-    y += NAV.item(gr, 'np', 'home', LZ.t('nav.nowPlaying'), x, y, iw, !LZ.cfg.side && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === playing && !browsing)), null, NAV.nowPlaying);
+    y += NAV.item(gr, 'np', 'home', LZ.t('nav.nowPlaying'), x, y, iw, !LZ.cfg.side && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === playing && !browsing)), null, function () { NAV.nowPlaying(); });
     y += NAV.item(gr, 'queue', 'queue', LZ.t('nav.queue'), x, y, iw, LZ.cfg.side === 'queue', NAV.queueCount ? [[LZ.num(NAV.queueCount), 'g']] : null, NAV.showQueue);
     y += NAV.item(gr, 'history', 'history', LZ.t('nav.history'), x, y, iw, LZ.cfg.side === 'history', null, function () { NAV.side('history'); });
     y += NAV.item(gr, 'loved', 'heart', LZ.t('nav.loved'), x, y, iw, LZ.cfg.side === 'loved', null, function () { NAV.side('loved'); });
@@ -492,12 +505,16 @@ function on_paint(gr) {
     for (var v = 0; v < views.length; v++) {
         var key = views[v], badges = null;
         if (lc) {
-            if (key === 'albums') badges = lc.stale ? [[LZ.num(lc.tracks), 'y']] : [[LZ.num(lc.tracks), 'y'], [LZ.num(lc.albums), 'g']];
-            else if (key === 'artists' && !lc.stale) badges = [[LZ.num(lc.artists), 'n']];
-            else if (key === 'genres' && !lc.stale) badges = [[LZ.num(lc.genreCount), 'n']];
-            else if (key === 'labels' && !lc.stale && lc.labels !== undefined) badges = [[LZ.num(lc.labels), 'n']];
-            else if (key === 'releases' && !lc.stale && lc.types !== undefined) badges = [[LZ.num(lc.types), 'n']];
-            else if (key === 'recent' && lc.recent) badges = [[LZ.num(lc.recent), 'g']];
+            // (a badge is shown for a number only. Until the library browser has counted - a new installation
+            // that was opened in the statistics layout first - the numbers are those of the statistics scan,
+            // which has a list where the browser has the number of release types: that showed "NaN")
+            var isNum = function (v) { return typeof v === 'number' && isFinite(v); };
+            if (key === 'albums' && isNum(lc.tracks)) badges = lc.stale || !isNum(lc.albums) ? [[LZ.num(lc.tracks), 'y']] : [[LZ.num(lc.tracks), 'y'], [LZ.num(lc.albums), 'g']];
+            else if (key === 'artists' && !lc.stale && isNum(lc.artists)) badges = [[LZ.num(lc.artists), 'n']];
+            else if (key === 'genres' && !lc.stale && isNum(lc.genreCount)) badges = [[LZ.num(lc.genreCount), 'n']];
+            else if (key === 'labels' && !lc.stale && isNum(lc.labels)) badges = [[LZ.num(lc.labels), 'n']];
+            else if (key === 'releases' && !lc.stale && isNum(lc.types)) badges = [[LZ.num(lc.types), 'n']];
+            else if (key === 'recent' && isNum(lc.recent) && lc.recent > 0) badges = [[LZ.num(lc.recent), 'g']];
         }
         y += NAV.item(gr, key, LZ.VIEWS[key].icon, LZ.t('nav.' + key), x, y, iw,
             NAV.viewActive(key, browsing), badges, (function (k) { return function () { NAV.openView(k); }; })(key));
@@ -778,7 +795,9 @@ LZ.on('queue', function () {
     window.Repaint();
 });
 
-LZ.on('notify', function (name) {
+NAV.aboutOpen = false;        // About lizard is shown by the panel on the right
+LZ.on('notify', function (name, info) {
+    if (name === 'aboutState') NAV.aboutOpen = !!info;
     if (name === 'sizePing') LZ.reportSize('row');
     if (name === 'queue') {
         NAV.loadQueue();
@@ -805,7 +824,7 @@ LZ.on('config', function () {
 // is opened as a click on it would (in the layout of the browser the browser does it itself, at once).
 if (LZ.cfg.startView !== 'last' && LZ.freshStart()) {
     window.SetTimeout(function () {
-        if (LZ.hasLibraryLayout() && !LZ.isLibraryLayout() && !LZ.inLibrary) NAV.nowPlaying();
+        if (LZ.hasLibraryLayout() && !LZ.isLibraryLayout() && !LZ.inLibrary) NAV.nowPlaying(true);
     }, 1500);
 }
 NAV.loadLibCache();

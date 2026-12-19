@@ -2589,7 +2589,6 @@ LIB.picture = function (kind, ref) {
     LIB.keepLogo(id, img);
     return LIB.logos[id];
 };
-LIB.logo = function (ref) { return LIB.picture('label', ref); };
 
 // Fetching the pictures. Off until it is switched on in the settings (names from the library are sent to
 // MusicBrainz, Wikimedia and - with a token - Discogs). For a tile that comes into view without a picture:
@@ -2613,7 +2612,7 @@ LIB.logo = function (ref) { return LIB.picture('label', ref); };
 //     a source that failed twice in a row is left alone for 15 minutes, the others go on
 //   - nothing answers at all, or MusicBrainz stays busy: after three names in a row a break of two minutes
 LIB.Pics = {
-    UA: 'lizard-foobar2000/' + LZ.VERSION + ' ( https://github.com/hbrtkp/foobar2000-lizard-theme )',
+    UA: 'lizard-foobar2000/' + LZ.VERSION + ' ( ' + LZ.REPO + ' )',
     MB: 'https://musicbrainz.org/ws/2/',
     GAP: 1100, AGAIN: 30 * 86400, SOON: 3600, MAXQ: 40, WAIT: 30000, DLWAIT: 45000, OFF: 900, PAUSE: 120,
     file: LZ.dataDir + 'pictures.json',

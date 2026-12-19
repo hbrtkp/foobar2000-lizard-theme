@@ -618,10 +618,6 @@ SD.Hist = {
         };
         window.SetTimeout(step, 1);
     },
-    srcOf: function (line) {
-        var p = line.split('\t');
-        return p[4] || '';
-    },
     mergeYear: function (y, byYear, src, replace, res) {
         var path = this.dir + y + '.tsv', lines = LZ.readLines(path), keep = [], seen = LZ.dict(), i, p, k, ts, list, j;
         for (i = 0; i < lines.length; i++) {

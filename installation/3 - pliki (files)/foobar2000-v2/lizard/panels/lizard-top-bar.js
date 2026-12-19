@@ -1,6 +1,6 @@
 // ==PREPROCESSOR==
 // @name "lizard: top bar"
-// @version "1.1.2"
+// @version "1.1.3"
 // @author "Hubert Kapuściński"
 // @import "%fb2k_profile_path%lizard\js\core.js"
 // @import "%fb2k_profile_path%lizard\js\topbar.js"

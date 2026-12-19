@@ -5,9 +5,10 @@
 // JScript Panel 3 supports ECMAScript 5 only - keep this file ES5.
 
 var LZ = {
-    VERSION: '1.1.2',
+    VERSION: '1.1.3',
     AUTHOR: 'Hubert Kapu\u015Bci\u0144ski',
     DONATE: { paypal: 'https://www.paypal.com/paypalme/hbrtkp', buycoffee: 'https://buycoffee.to/hbrtkp' },
+    REPO: 'https://github.com/hbrtkp/foobar2000-lizard-theme',     // where new versions are, and where problems are reported
     root: fb.ProfilePath + 'lizard\\',
     events: {},
     tfCache: {},
@@ -229,7 +230,6 @@ LZ.DEFAULTS = {
     browseKeepGuid: '',
     browseKeepView: '',
     visualiser: false,
-    upNextRows: 10,
     navCollapsed: false,
     windowButtons: true,         // Minimise / Close in the top bar: the window runs without the Windows title bar (UI Wizard)
     side: '',                    // what the panel on the right shows besides Now playing: queue | history | loved
@@ -545,19 +545,19 @@ LZ.F = {
 // Segoe Fluent Icons / MDL2 code points
 LZ.I = {
     menu: '\uE700', settings: '\uE713', search: '\uE721', play: '\uE768', pause: '\uE769', flame: '\uE945',
-    prev: '\uE892', next: '\uE893', stop: '\uE71A', shuffle: '\uE8B1', repeat: '\uE8EE',
+    prev: '\uE892', next: '\uE893', shuffle: '\uE8B1', repeat: '\uE8EE',
     repeatOne: '\uE8ED', volume: '\uE767', mute: '\uE74F', heart: '\uEB51', heartFill: '\uEB52',
     sun: '\uE706', moon: '\uE708', home: '\uE80F', album: '\uE93C', artist: '\uE77B',
     tag: '\uE8EC', folder: '\uE8B7', history: '\uE81C', list: '\uE8FD', add: '\uE710',
     chart: '\uE9D2', speaker: '\uE7F5', refresh: '\uE72C', info: '\uE946', back: '\uE72B',
-    recent: '\uE823', music: '\uE8D6', star: '\uE734', starFill: '\uE735', mini: '\uE73F',
+    recent: '\uE823', music: '\uE8D6', star: '\uE734', starFill: '\uE735',
     eq: '\uE9E9', link: '\uE71B', copy: '\uE8C8', chevron: '\uE70D', calendar: '\uE787',
     health: '\uE95E', cloud: '\uE753', check: '\uE73E', close: '\uE711', bell: '\uEA8F', collapse: '\uE76B', expand: '\uE76C',
-    heartGift: '\uE006', tags: '\uE8EC\u200B', queue: '\uE8FD\u200B', minus: '\uE921', more: '\uE712', queueAdd: '\uE710\u200B',
-    library: '\uE8F1', clock: '\uE823\u200B', user: '\uE77B\u200B', volumeLow: '\uE993',
+    tags: '\uE8EC\u200B', queue: '\uE8FD\u200B', minus: '\uE921', more: '\uE712', queueAdd: '\uE710\u200B',
+    library: '\uE8F1', clock: '\uE823\u200B', user: '\uE77B\u200B',
     headphones: '\uE7F6', globe: '\uE774', cd: '\uE958', hash: '\uE8EC\u200B\u200B', wave: '\uE9E9\u200B', release: '\uE93C\u200B',
     vinyl: '\uE93C\u200B\u200B', tape: '\uE8D6\u200B', drive: '\uEDA2', stamp: '\uE8F1\u200B',
-    sideClose: '\uE76C\u200B', sideOpen: '\uE76B\u200B', chevronLeft: '\uE76B\u200D'
+    sideClose: '\uE76C\u200B', chevronLeft: '\uE76B\u200D'
 };
 
 // ---------------------------------------------------------------- drawing
@@ -593,7 +593,6 @@ LZ.width = function (s, font) {
 // Only the drawing commands are kept; size and colour are added when an icon is made.
 LZ.SVG = {
     'panel-right-close': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M15 3v18"/> <path d="m8 9 3 3-3 3"/>',
-    'panel-right-open': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M15 3v18"/> <path d="m10 15-3-3 3-3"/>',
     'menu': '<line x1="4" x2="20" y1="12" y2="12"/> <line x1="4" x2="20" y1="6" y2="6"/> <line x1="4" x2="20" y1="18" y2="18"/>',
     'settings': '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/> <circle cx="12" cy="12" r="3"/>',
     'search': '<circle cx="11" cy="11" r="8"/> <path d="m21 21-4.3-4.3"/>',
@@ -601,12 +600,10 @@ LZ.SVG = {
     'pause': '<rect x="14" y="4" width="4" height="16" rx="1"/> <rect x="6" y="4" width="4" height="16" rx="1"/>',
     'skip-back': '<polygon points="19 20 9 12 19 4 19 20"/> <line x1="5" x2="5" y1="19" y2="5"/>',
     'skip-forward': '<polygon points="5 4 15 12 5 20 5 4"/> <line x1="19" x2="19" y1="5" y2="19"/>',
-    'square': '<rect width="18" height="18" x="3" y="3" rx="2"/>',
     'shuffle': '<path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/> <path d="m18 2 4 4-4 4"/> <path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/> <path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/> <path d="m18 14 4 4-4 4"/>',
     'repeat': '<path d="m17 2 4 4-4 4"/> <path d="M3 11v-1a4 4 0 0 1 4-4h14"/> <path d="m7 22-4-4 4-4"/> <path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     'repeat-1': '<path d="m17 2 4 4-4 4"/> <path d="M3 11v-1a4 4 0 0 1 4-4h14"/> <path d="m7 22-4-4 4-4"/> <path d="M21 13v1a4 4 0 0 1-4 4H3"/> <path d="M11 10h1v4"/>',
     'volume-2': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/> <path d="M16 9a5 5 0 0 1 0 6"/> <path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
-    'volume-1': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/> <path d="M16 9a5 5 0 0 1 0 6"/>',
     'volume-x': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/> <line x1="22" x2="16" y1="9" y2="15"/> <line x1="16" x2="22" y1="9" y2="15"/>',
     'flame': '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
     'heart': '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
@@ -664,14 +661,14 @@ LZ.SVG = {
 LZ.ICONS = {};
 (function () {
     var map = { menu: 'menu', settings: 'settings', search: 'search', play: 'play', pause: 'pause', prev: 'skip-back', next: 'skip-forward',
-        stop: 'square', shuffle: 'shuffle', repeat: 'repeat', repeatOne: 'repeat-1', volume: 'volume-2', mute: 'volume-x', heart: 'heart',
+        shuffle: 'shuffle', repeat: 'repeat', repeatOne: 'repeat-1', volume: 'volume-2', mute: 'volume-x', heart: 'heart',
         heartFill: 'heart', sun: 'sun', moon: 'moon', home: 'audio-lines', album: 'disc-3', artist: 'mic-vocal', tag: 'tag', folder: 'folder-open',
         history: 'history', list: 'list-music', add: 'plus', chart: 'chart-column', speaker: 'monitor-speaker', refresh: 'refresh-cw', info: 'info',
         back: 'arrow-left', recent: 'sparkles', music: 'music', star: 'star', starFill: 'star', eq: 'audio-lines', link: 'link', copy: 'copy',
         chevron: 'chevron-right', calendar: 'calendar', health: 'heart-pulse', cloud: 'cloud', check: 'check', close: 'x', bell: 'bell',
         collapse: 'panel-left-close', expand: 'panel-left-open', tags: 'tags', queue: 'list-ordered', minus: 'minus', more: 'ellipsis',
-        queueAdd: 'list-plus', library: 'library', clock: 'clock', user: 'user', volumeLow: 'volume-1', flame: 'flame',
-        sideClose: 'panel-right-close', sideOpen: 'panel-right-open', chevronLeft: 'chevron-left',
+        queueAdd: 'list-plus', library: 'library', clock: 'clock', user: 'user', flame: 'flame',
+        sideClose: 'panel-right-close', chevronLeft: 'chevron-left',
         headphones: 'headphones', globe: 'globe', cd: 'disc', hash: 'hash', wave: 'audio-waveform', release: 'disc-album', vinyl: 'disc-3',
         tape: 'cassette-tape', drive: 'hard-drive', stamp: 'stamp' };
     for (var k in map) if (LZ.has(map, k) && LZ.I[k]) LZ.ICONS[LZ.I[k]] = map[k];
@@ -810,6 +807,93 @@ LZ.cardHeader = function (gr, x, y, w, label, dotColour) {
     LZ.text(gr, String(label).toUpperCase(), LZ.F.label, c.muted, x + LZ.s(28), y, w - LZ.s(40), h, 0);
     return h;
 };
+
+// ---------------------------------------------------------------- About lizard
+// The window foobar2000 has for a message shows plain text: an address in it cannot be clicked. So About is
+// drawn by the theme - by the Now playing panel, or by Statistics in the layout that has no such panel -
+// and its addresses are rows that open their page. A layout with neither falls back on the plain window.
+LZ.About = {
+    host: null,                  // the panel that can show it puts here the function that opens it
+    timer: 0,
+    links: function () {
+        return [['about.project', 'GitHub', LZ.REPO], ['about.support', 'PayPal', LZ.DONATE.paypal], ['', 'BuyCoffee', LZ.DONATE.buycoffee]];
+    },
+    plain: function () {
+        utils.ShowPopupMessage(LZ.t('about', LZ.VERSION, LZ.AUTHOR, LZ.DONATE.paypal, LZ.DONATE.buycoffee, LZ.REPO), 'lizard');
+    },
+    // Chosen in the settings menu of any panel.
+    ask: function () {
+        if (LZ.About.host) {
+            LZ.About.host();
+            return;
+        }
+        if (LZ.About.timer) window.ClearTimeout(LZ.About.timer);
+        LZ.About.timer = window.SetTimeout(function () {
+            LZ.About.timer = 0;
+            LZ.About.plain();
+        }, 250);
+        LZ.notify('aboutOpen');
+    },
+    open: function (url) {
+        try {
+            utils.Run(url);
+        } catch (e) {
+            console.log('lizard: cannot open ' + url + ': ' + e.message);
+        }
+    },
+    height: function () {
+        return LZ.s(436);
+    },
+    // Drawn into the given rectangle with the click areas of the panel; close is what its button does.
+    paint: function (gr, hit, x0, y0, cw, ch, close) {
+        var c = LZ.c, s = LZ.s, links = LZ.About.links(), i;
+        var hh = LZ.cardHeader(gr, x0, y0, cw, LZ.t('settings.about', LZ.VERSION));
+        var bx = x0 + cw - s(36), by = y0 + (hh - s(26)) / 2;
+        if (hit.hover === 'abclose') LZ.rrect(gr, bx, by, s(26), s(26), s(6), c.hover, null);
+        LZ.icon(gr, LZ.I.close, 9, c.muted, bx, by, s(26), s(26));
+        hit.add('abclose', bx, by, s(26), s(26), { click: close, tip: LZ.t('pick.close') });
+        var top = y0 + hh + s(8), boxH = ch - hh - s(16);
+        if (boxH <= s(4) || cw <= s(60)) return;        // (no room at all: the header and its button alone)
+        LZ.rrect(gr, x0 + s(8), top, cw - s(16), boxH, s(8), c.panel, c.border);
+        var x = x0 + s(8) + s(14), w = cw - s(16) - s(28), y = top + s(12);
+        gr.PushLayer(x0 + s(9), top + 1, cw - s(18), boxH - 2);
+        hit.within(top + 1, top + boxH - 1);
+        var name = 'lizard ' + LZ.VERSION, nw = Math.ceil(LZ.width(name, LZ.F.title));
+        LZ.text(gr, name, LZ.F.title, c.strong, x, y, w, s(30), 0);
+        LZ.text(gr, LZ.t('about.for'), LZ.F.small, c.muted, x + nw + s(8), y + s(3), w - nw - s(8), s(30), 0);
+        y += s(34);
+        LZ.text(gr, LZ.t('about.author', LZ.AUTHOR), LZ.F.body, c.strong, x, y, w, s(22), 0);
+        y += s(24);
+        LZ.para(gr, LZ.t('about.rights', LZ.AUTHOR) + ' ' + LZ.t('about.free'), LZ.F.small, c.muted, x, y, w, s(48));
+        y += s(52);
+        for (i = 0; i < links.length; i++) {
+            if (links[i][0]) {
+                LZ.text(gr, LZ.t(links[i][0]).toUpperCase(), LZ.F.label, c.muted, x, y, w, s(24), 0);
+                y += s(24);
+            }
+            // a row for each address: a click opens the page in the browser
+            var id = 'ablink' + i, hov = hit.hover === id, rh = s(48), bs = s(34), url = links[i][2];
+            LZ.rrect(gr, x - s(6), y + s(1), w + s(12), rh - s(2), s(8), hov ? c.hover : c.raise, hov ? c.greenBd : c.border);
+            LZ.rrect(gr, x, y + (rh - bs) / 2, bs, bs, s(8), c.panel, c.border);
+            LZ.icon(gr, LZ.I.link, 11, hov ? c.green : c.muted, x, y + (rh - bs) / 2, bs, bs);
+            LZ.text(gr, links[i][1], LZ.F.body, c.strong, x + bs + s(10), y + s(6), w - bs - s(14), s(18), 0);
+            LZ.text(gr, url.replace(/^https?:\/\/(www\.)?/, ''), LZ.F.small, hov ? c.green : c.greenTx, x + bs + s(10), y + s(24), w - bs - s(14), s(18), 0);
+            hit.add(id, x - s(6), y, w + s(12), rh, { click: (function (u) { return function () { LZ.About.open(u); }; })(url), tip: LZ.t('about.open', url) });
+            y += rh + s(4);
+        }
+        y += s(6);
+        LZ.para(gr, LZ.t('about.data'), LZ.F.small, c.muted, x, y, w, s(34));
+        hit.within();
+        gr.PopLayer();
+    }
+};
+LZ.on('notify', function (name) {
+    // the panel that shows About has answered: no need for the plain window
+    if (name === 'aboutAck' && LZ.About.timer) {
+        window.ClearTimeout(LZ.About.timer);
+        LZ.About.timer = 0;
+    }
+});
 
 // Album art placeholder
 LZ.noArt = function (gr, x, y, w, h) {
@@ -2340,7 +2424,7 @@ LZ.settingsMenu = function (x, y) {
         window.ShowConfigure();
         return;
     } else if (id === 72) {
-        utils.ShowPopupMessage(LZ.t('about', LZ.VERSION, LZ.AUTHOR, LZ.DONATE.paypal, LZ.DONATE.buycoffee), 'lizard');
+        LZ.About.ask();
         return;
     } else if (id === 76) {
         utils.ShowPopupMessage(LZ.t('keys.help'), 'lizard');
@@ -2816,6 +2900,10 @@ LZ.Play = {
             idx = this.start(list, 0, name);
         }
         list.Dispose();
+        // what is mixed, and under which name, is for every panel to know (the player bar says it in the tip
+        // of its button and puts it back in order when shuffle is switched off): saved here, not left to
+        // whoever asked - a row played in a ranked list did not, and the bar went on with the old answer
+        LZ.saveCfg();
         return idx;
     },
     // Shuffle of an ordinary playlist (the one that is playing or open).

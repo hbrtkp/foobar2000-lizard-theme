@@ -8,6 +8,22 @@ All notable changes to lizard are written down here. Versions follow MAJOR.MINOR
 
 Each entry says whether the layout has to be imported again.
 
+## 1.1.3 – 2026-12-17
+
+Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).
+
+### Changed
+
+- **About lizard has addresses that can be clicked.** The window foobar2000 has for a message shows plain text, so an address in it could only be read. About (the settings menu of any panel) is now drawn by the theme: the project on GitHub – https://github.com/hbrtkp/foobar2000-lizard-theme, new here –, PayPal and BuyCoffee are rows that open their page in the browser. The Now playing panel shows it (and opens for it when it is folded); in the statistics layout it is a card over the page. Esc or the × closes it, and so does choosing Now playing, Queue, History or Loved (the panel then does what was asked: it folds, or shows that list); in Statistics a click beside the card closes it too. Where no panel can show it, the plain window is used as before, now with the address of the project.
+
+- **Now playing in the sidebar slides the right panel out.** Until now this entry always folded the panel on the right (the page of the playing album took its room), so nothing in the sidebar brought the panel back. It now works as Queue, History and Loved do: a click shows the page of the playing album and slides the panel out, a second click folds it. A start of foobar2000 still begins with the panel folded.
+
+### Fixed
+
+- **"NaN" next to Releases in the sidebar.** Until the library browser had counted the library for the first time – a new installation that was opened in the statistics layout – the sidebar took its numbers from the scan of the statistics, which has a list where a number was expected. A badge is now shown for a number only.
+- **Shuffle started from Most played was not told to the other panels.** "Play them all" or a row of the ranking, with shuffle on, mixed that list – but the player bar went on with what had been mixed before: the tip of the shuffle button named the earlier list, and switching shuffle off went by it.
+- **Statistics, Library health: the tips of the two bar charts.** "Added per month" and "Decades" named their bars alike, so moving the mouse from a bar of one chart to the bar at the same place of the other left the tip of the first on screen.
+
 ## 1.1.2 – 2026-12-17
 
 Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).
