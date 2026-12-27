@@ -212,7 +212,7 @@ LIB.arrange = function (albums, inOrder) {
         if (LZ.isVarious(a.artist)) a.artist = various;
         a.various = a.artist === various;
         a.artistLow = LZ.lower(a.artist);
-        a.find = a.artistLow + ' ' + LZ.lower(a.album);
+        a.find = LZ.fold(a.artistLow + ' ' + a.album);
         a.albumLow = LZ.lower(a.album);
         a.order = a.artistLow + '\n' + (a.year || '0000') + '\n' + a.albumLow + '\n' + a.key;
     }
@@ -407,7 +407,12 @@ LIB.index = function () {
     LIB.byStart.sort(function (p, q) { return LIB.albums[p].start - LIB.albums[q].start; });
     LIB.spec = {};
     if (LIB.specJob) LIB.dropSpecial();
-    var byName = function (x, y) { return x.key < y.key ? -1 : (x.key > y.key ? 1 : 0); };
+    // (by plain letters - LZ.fold -, worked out once per name)
+    var keyed = function (list) { for (var n = 0; n < list.length; n++) list[n].sk = LZ.fold(list[n].key); };
+    var byName = function (x, y) { return x.sk < y.sk ? -1 : (x.sk > y.sk ? 1 : (x.key < y.key ? -1 : (x.key > y.key ? 1 : 0))); };
+    keyed(LIB.artists);
+    keyed(LIB.genres);
+    keyed(LIB.labels);
     LIB.artists.sort(byName);
     LIB.genres.sort(byName);
     LIB.labels.sort(byName);
@@ -508,8 +513,16 @@ LIB.kind = function (a) {
 };
 
 // text is expected in lower case already for albums (a.find); names are lowered here
+// (letters with marks are found by their plain letter, as in the search: "lona" finds the name with the Polish L)
+LIB.filterFor = '';
+LIB.filterKey = '';
 LIB.match = function (text) {
-    return !LIB.filter || text.toLowerCase().indexOf(LIB.filter) >= 0;
+    if (!LIB.filter) return true;
+    if (LIB.filterFor !== LIB.filter) {
+        LIB.filterFor = LIB.filter;
+        LIB.filterKey = LZ.fold(LIB.filter);
+    }
+    return LZ.fold(text).indexOf(LIB.filterKey) >= 0;
 };
 
 // After the tracks of an album were counted: an album of one disc keeps no list of discs. Several discs get
@@ -824,7 +837,7 @@ LIB.sortAlbums = function (list, sort) {
     for (i = 0; i < list.length; i++) {
         var a = LIB.albums[list[i]];
         place[list[i]] = i;
-        keys[list[i]] = by === 'cat' ? LZ.lower(a.cat || '') : (by === 'album' ? a.albumLow || '' : (by === 'year' ? (/^\d{4}$/.test(a.year) ? a.year : '') : a.artistLow || ''));
+        keys[list[i]] = by === 'cat' ? LZ.lower(a.cat || '') : (by === 'album' ? LZ.fold(a.albumLow || '') : (by === 'year' ? (/^\d{4}$/.test(a.year) ? a.year : '') : LZ.fold(a.artistLow || '')));
     }
     out.sort(function (p, q) {
         var x = keys[p], y = keys[q], d;
@@ -901,7 +914,7 @@ LIB.plLoad = function (guid) {
         g.artist = LZ.trim(g.aa) || (g.mixed ? various : (LZ.trim(g.first) || '?'));
         if (LZ.isVarious(g.artist)) g.artist = various;
         g.artistLow = LZ.lower(g.artist);
-        g.find = g.artistLow + ' ' + LZ.lower(g.album);
+        g.find = LZ.fold(g.artistLow + ' ' + g.album);
         g.ai = LIB.byKey && LZ.has(LIB.byKey, g.key) ? LIB.byKey[g.key] : -1;
     }
     try {
@@ -985,7 +998,7 @@ LIB.plPush = function () {
             plman.SetPlaylistSelection(P.idx, sel, true);
             plman.SetPlaylistFocusItem(P.idx, P.sel[P.anchor] ? P.anchor : sel[0]);
         }
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'library#1'); }
 };
 
 LIB.plPull = function () {
@@ -994,7 +1007,7 @@ LIB.plPull = function () {
     try {
         for (var i = 0; i < P.rows.length; i++) if (plman.IsPlaylistItemSelected(P.idx, i)) sel[i] = true;
         P.sel = sel;
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'library#2'); }
 };
 
 // foobar2000 says a selection changed (in whichever playlist): when it was not the cards that did it, they follow.
@@ -1062,7 +1075,7 @@ LIB.plHandles = function (indexes) {
 LIB.plBackup = function () {
     try {
         plman.UndoBackup(LIB.PL.idx);
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'library#3'); }
 };
 
 // Takes tracks off the playlist (indexes into it).
@@ -1328,7 +1341,7 @@ LIB.grip = function (gr, x, y, col) {
 LIB.paintPlHead = function (gr, it, x, y, w) {
     var c = LZ.c, s = LZ.s, P = LIB.PL, i;
     if (!P) return;
-    var stats = [[LZ.num(P.rows.length), LZ.t('pl.head.tracks')], [LZ.num(P.albums), LZ.t('pl.head.albums')], [LIB.length(P.secs), LZ.t('pl.head.total')]];
+    var stats = [[LZ.num(P.rows.length), LZ.tn('pl.head.tracks', P.rows.length)], [LZ.num(P.albums), LZ.tn('pl.head.albums', P.albums)], [LIB.length(P.secs), LZ.t('pl.head.total')]];
     LZ.rrect(gr, x, y, w, it.h, s(8), c.inset, c.borderSoft);
     var label = LZ.t('lib.top.playAll'), bw = Math.ceil(LZ.width(label, LZ.F.body)) + s(44), bx = x + w - s(14) - bw, by = y + (it.h - s(32)) / 2;
     var sx = x + s(18), big = LZ.font(17, 600);
@@ -1369,7 +1382,7 @@ LIB.paintPlCard = function (gr, it, x, y, w, nowId, nowAt) {
     LZ.text(gr, g.album || LZ.t('lib.noAlbum'), LZ.font(14.5, 600), c.strong, tx, y + s(12), headW, s(22), 0);
     // "3 of 12 tracks" when the album is in the library and not all of it is here
     var whole = g.ai >= 0 && LIB.albums[g.ai] ? LIB.albums[g.ai].count : 0;
-    var sub = g.artist + (g.year ? '  \u00B7  ' + g.year : '') + '  \u00B7  ' + (whole > g.count ? LZ.t('pl.ofAlbum', g.count, whole) : LZ.t('lib.trackCount', g.count)) + '  \u00B7  ' + LZ.dur(g.secs);
+    var sub = g.artist + (g.year ? '  \u00B7  ' + g.year : '') + '  \u00B7  ' + (whole > g.count ? LZ.t('pl.ofAlbum', g.count, whole) : LZ.tn('lib.trackCount', g.count)) + '  \u00B7  ' + LZ.dur(g.secs);
     LZ.text(gr, sub, LZ.F.small, c.muted, tx, y + s(33), headW, s(18), 0);
     var headTop = Math.max(y, LIB.viewTop), headBottom = Math.min(y + s(56), LIB.viewBottom), all = LIB.plGroupRows(it.g);
     if (headBottom > headTop) {
@@ -1403,13 +1416,13 @@ LIB.paintPlCard = function (gr, it, x, y, w, nowId, nowAt) {
         var ink = lifted ? c.faint : (playing ? c.greenTx : c.text), soft = lifted ? c.faint : c.muted;
         if (playing) LZ.icon(gr, LZ.I.play, 8, c.green, tx, ry, Math.ceil(LZ.width('00', LZ.F.monoS)), rh - 1);
         else if (P.canMove && !LIB.filter && (hov || sel)) LIB.grip(gr, tx + s(3), ry + s(7.5), c.muted);
-        else LZ.text(gr, r.no, LZ.F.monoS, c.faint, tx, ry, s(22), rh - 1, 0);
+        else LZ.text(gr, r.no, LZ.F.monoS, c.muted, tx, ry, s(22), rh - 1, 0);
         var artW = tw > s(300) && r.artist && r.artist !== '?' && LZ.lower(r.artist) !== g.artistLow ? Math.round(tw * (wide ? 0.22 : 0.34)) : 0;
         var titleW = tw - xW - s(30) - timeW - codecW - genreW - artW - s(8);
         LZ.text(gr, r.title, LZ.F.body, ink, tx + s(30), ry, titleW, rh - 1, 0);
         if (artW) LZ.text(gr, r.artist, LZ.F.small, soft, tx + s(30) + titleW + s(8), ry, artW - s(8), rh - 1, 0);
         if (genreW) LZ.text(gr, r.genre, LZ.F.small, soft, right - timeW - codecW - genreW, ry, genreW - s(12), rh - 1, 0);
-        if (codecW) LZ.text(gr, r.codec, LZ.F.monoS, lifted ? c.faint : (r.lossless ? c.greenTx : c.yellow), right - timeW - codecW, ry, codecW - s(8), rh - 1, 0);
+        if (codecW) LZ.text(gr, r.codec, LZ.F.monoS, lifted ? c.muted : (r.lossless ? c.greenTx : c.yellow), right - timeW - codecW, ry, codecW - s(8), rh - 1, 0);
         LZ.text(gr, r.length, LZ.F.monoS, soft, right - timeW, ry, timeW, rh - 1, 1);
         var top = Math.max(ry, LIB.viewTop), bottom = Math.min(ry + rh, LIB.viewBottom);
         if (bottom <= top) continue;
@@ -1457,8 +1470,8 @@ LIB.paintPlGhost = function (gr) {
     var D = LIB.plDrag, P = LIB.PL, c = LZ.c, s = LZ.s;
     if (!D || !D.on || !P || D.x === undefined) return;
     var name = D.group !== undefined ? (P.groups[D.group].album || LZ.t('lib.noAlbum')) : P.rows[D.rows[0]].title;
-    var count = LZ.t('lib.trackCount', D.rows.length), cw = LZ.chipWidth(count), gw = Math.min(s(360), Math.ceil(LZ.width(name, LZ.F.body)) + s(52) + (D.rows.length > 1 ? cw : 0)), gh = s(30);
-    var gx = LZ.clamp(D.x + s(14), s(8), LIB.w - gw - s(8)), gy = LZ.clamp(D.y + s(10), LIB.viewTop, LIB.viewBottom - gh);
+    var count = LZ.tn('lib.trackCount', D.rows.length), cw = LZ.chipWidth(count), gw = Math.min(s(360), Math.ceil(LZ.width(name, LZ.F.body)) + s(52) + (D.rows.length > 1 ? cw : 0)), gh = s(30);
+    var gx = LZ.clamp(D.x + s(14), s(8), LIB.w - gw - s(12)), gy = LZ.clamp(D.y + s(10), LIB.viewTop, LIB.viewBottom - gh);
     LZ.rrect(gr, gx + s(3), gy + s(3), gw, gh, s(8), LZ.mix(c.panel, c.border, 0.8), null);
     LZ.rrect(gr, gx, gy, gw, gh, s(8), c.panel, c.greenBd);
     LIB.grip(gr, gx + s(11), gy + s(9.5), c.green);
@@ -1573,12 +1586,12 @@ LIB.playArtistTop = function (ar) {
 LIB.paintRankHead = function (gr, it, x, y, w) {
     var c = LZ.c, s = LZ.s, d = it.data, by = d.by, stats, i;
     if (by === 'artists') {
-        stats = [[LZ.num(d.count), LZ.t('lib.top.artists')], [LZ.num(d.plays), LZ.t('lib.top.plays')]];
+        stats = [[LZ.num(d.count), LZ.tn('lib.top.artists', d.count)], [LZ.num(d.plays), LZ.tn('lib.top.plays', d.plays)]];
     } else if (by === 'tracks') {
-        stats = [[LZ.num(d.count), LZ.t('lib.top.tracks')], [LZ.num(d.plays), LZ.t('lib.top.plays')],
+        stats = [[LZ.num(d.count), LZ.tn('lib.top.tracks', d.count)], [LZ.num(d.plays), LZ.tn('lib.top.plays', d.plays)],
             [Math.round(d.count * 100 / Math.max(1, LIB.count)) + '%', LZ.t('lib.top.shareTracks')]];
     } else {
-        stats = [[LZ.num(d.count), LZ.t('lib.top.albums')], [LZ.num(d.plays), LZ.t('lib.top.plays')],
+        stats = [[LZ.num(d.count), LZ.tn('lib.top.albums', d.count)], [LZ.num(d.plays), LZ.tn('lib.top.plays', d.plays)],
             [Math.round(d.count * 100 / Math.max(1, LIB.albums.length)) + '%', LZ.t('lib.top.share')]];
     }
     LZ.rrect(gr, x, y, w, it.h, s(8), c.inset, c.borderSoft);
@@ -1633,7 +1646,7 @@ LIB.paintRank = function (gr, it, x, y, w) {
     var hov = LIB.hit.hover === id, hovB = LIB.hit.hover === id + 'p';
     LZ.rrect(gr, tx, y, tw, it.h, s(8), hov || hovB ? c.hover : c.panel, hov || hovB ? c.greenBd : c.border);
     var cx = tx + s(12);
-    LZ.text(gr, String(it.n + 1), LZ.font(13, 600), it.n < 3 ? c.greenTx : c.faint, cx - s(4), y, s(38), it.h, 2);
+    LZ.text(gr, String(it.n + 1), LZ.font(13, 600), it.n < 3 ? c.greenTx : c.muted, cx - s(4), y, s(38), it.h, 2);
     cx += s(36);
     var cs = s(52), cy = y + (it.h - cs) / 2, img = LIB.cover(ai, 56);
     if (img === undefined || img === null) LZ.noArt(gr, cx, cy, cs, cs);
@@ -1645,7 +1658,7 @@ LIB.paintRank = function (gr, it, x, y, w) {
     var title, sub, open, play, menu = null, tip = LZ.t('lib.openAlbum'), tipPlay = LZ.t('lib.playAlbum');
     if (kind === 'artists') {
         title = r.name;
-        sub = LZ.t('lib.trackCount', LZ.num(r.tracks.length));
+        sub = LZ.tn('lib.trackCount', r.tracks.length);
         // an artist the browser lists has a page of their own; one known from compilations only opens the album of their most played track
         var known = LIB.artistByKey[r.key];
         open = known ? function () { LIB.open('artists', known.name); } : function () { LIB.open('album', '', '', '', a.key); };
@@ -1672,8 +1685,8 @@ LIB.paintRank = function (gr, it, x, y, w) {
     LZ.rrect(gr, lx, y + s(56), lw, s(5), s(2.5), c.track, null);
     LZ.rrect(gr, lx, y + s(56), Math.max(s(5), Math.round(lw * r.plays / Math.max(1, it.most))), s(5), s(2.5), it.n < 3 ? c.green : LZ.mix(c.track, c.green, 0.55), null);
     LZ.text(gr, LZ.num(r.plays), LZ.font(15, 600), c.strong, rx, y + s(10), rw, s(22), 1);
-    LZ.text(gr, LZ.t('lib.top.unit'), LZ.F.small, c.muted, rx, y + s(31), rw, s(16), 1);
-    if (r.at) LZ.text(gr, LZ.t('lib.top.last', LIB.rankDay(r.at)), LZ.F.small, c.faint, rx, y + s(48), rw, s(16), 1);
+    LZ.text(gr, LZ.tn('lib.top.unit', r.plays), LZ.F.small, c.muted, rx, y + s(31), rw, s(16), 1);
+    if (r.at) LZ.text(gr, LZ.t('lib.top.last', LIB.rankDay(r.at)), LZ.F.small, c.muted, rx, y + s(48), rw, s(16), 1);
     var top = Math.max(y, LIB.viewTop), bottom = Math.min(y + it.h, LIB.viewBottom);
     if (bottom <= top) return;
     var opts = { click: open, tip: tip };
@@ -1785,7 +1798,7 @@ LIB.specStep = function () {
         list.tracks = J.tracks.sort(function (p, q) { return q.plays - p.plays || p.pos - q.pos; });
         list.artists = [];
         for (k in J.artists) if (LZ.has(J.artists, k)) list.artists.push(J.artists[k]);
-        list.artists.sort(function (p, q) { return q.plays - p.plays || (p.key < q.key ? -1 : (p.key > q.key ? 1 : 0)); });
+        list.artists.sort(function (p, q) { return q.plays - p.plays || LZ.byName(p.key, q.key); });
     } else list.sort(J.def.byDate ? function (p, q) { return p.at < q.at ? 1 : (p.at > q.at ? -1 : p.ai - q.ai); } : function (p, q) { return p.ai - q.ai; });
     if (!J.def.subset) for (i = 0; i < list.length; i++) list[i].only = null;
     LIB.spec[J.view] = list;
@@ -1833,7 +1846,7 @@ LIB.paintSortList = function (gr, right, top) {
     if (cur < 0) cur = 0;
     // anything outside the list closes it
     LIB.hit.add('sortclose', 0, 0, LIB.w, LIB.h, { click: function () { LIB.setSort(''); } });
-    LZ.rrect(gr, x + s(2), top + s(3), w, h, s(10), LZ.mix(c.bg, LZ.hex('#000000'), 0.10), null);     // a soft shadow
+    LZ.rrect(gr, x + s(2), top + s(3), w, h, s(10), c.shadow, null);
     LZ.rrect(gr, x, top, w, h, s(10), c.panel, c.border);
     for (var i = 0; i < SORTS.length; i++) {
         var ry = top + s(6) + i * rh, id = 'sort' + i, hov = LIB.hit.hover === id, on = i === cur;
@@ -2185,10 +2198,12 @@ LIB.menu = function (ai, track, x, y) {
 
 // ---------------------------------------------------------------- drawing
 
+LIB.ROOM = 360;             // points the pages of the browser need (the page of an album is the widest)
 function on_size() {
     LIB.w = window.Width;
     LIB.h = window.Height;
     LIB.build();
+    LZ.reportRoom(LIB.ROOM);
 }
 
 LIB.paintCard = function (gr, it, x, y, w, nowId) {
@@ -2207,7 +2222,7 @@ LIB.paintCard = function (gr, it, x, y, w, nowId) {
     var R = a.discs ? LIB.release(a) : null, many = R ? '  \u00B7  ' + LZ.discLabel(R.media, 0, 0, a.discs.length) : '';
     // (the catalogue number: in the view of a label, and in Albums while they are in the order of that number)
     if (a.cat && (st0.view === 'labels' || (st0.view === 'albums' && /^cat/.test(LZ.cfg.libSort)) || (st0.view === 'artists' && /^cat/.test(LZ.cfg.artistSort)))) many = '  \u00B7  ' + a.cat + many;
-    var sub = (it.folder ? dir : a.artist + (a.year ? '  \u00B7  ' + a.year : '')) + many + '  \u00B7  ' + LZ.t('lib.trackCount', a.count) + '  \u00B7  ' + LZ.dur(a.secs);
+    var sub = (it.folder ? dir : a.artist + (a.year ? '  \u00B7  ' + a.year : '')) + many + '  \u00B7  ' + LZ.tn('lib.trackCount', a.count) + '  \u00B7  ' + LZ.dur(a.secs);
     LZ.text(gr, sub, LZ.F.small, c.muted, tx, y + s(33), tw - btn - s(10), s(18), 0);
     var bx = x + w - s(14) - btn, by = y + s(14), hovB = LIB.hit.hover === id + 'p';
     LZ.rrect(gr, bx, by, btn, btn, s(8), hovB ? c.greenBg : c.raise, hovB ? c.greenBd : c.border);
@@ -2230,7 +2245,7 @@ LIB.paintCard = function (gr, it, x, y, w, nowId) {
         var ry = ry0 + (i + dk + 1) * rh, rid = id + 't' + ti, gi = a.start + ti;
         if (ry > LIB.viewBottom) break;
         if (heads && heads[dk].from === ti && ry > LIB.viewTop) {
-            var hy = ry - rh, hd = heads[dk], hf = LZ.t('lib.trackCount', hd.count) + '  \u00B7  ' + LZ.dur(hd.secs), hfw = Math.ceil(LZ.width(hf, LZ.F.small));
+            var hy = ry - rh, hd = heads[dk], hf = LZ.tn('lib.trackCount', hd.count) + '  \u00B7  ' + LZ.dur(hd.secs), hfw = Math.ceil(LZ.width(hf, LZ.F.small));
             if (dk > 0) gr.DrawLine(tx - s(6), hy + 0.5, x + w - s(8), hy + 0.5, 1, c.borderSoft);
             var hcw = LZ.chip(gr, (R.media || LZ.t('lib.disc')) + ' ' + hd.no, tx - s(2), hy + (rh - s(18)) / 2, 'g');
             LZ.text(gr, a.named ? hd.name : '', LZ.font(12.5, 600), c.text, tx + hcw + s(8), hy, tw - hcw - hfw - s(24), rh, 0);
@@ -2242,7 +2257,7 @@ LIB.paintCard = function (gr, it, x, y, w, nowId) {
         else if (sel) LZ.rrect(gr, tx - s(6), ry, tw + s(12), rh - 1, s(6), c.sel, null);
         else if (hov) LZ.rrect(gr, tx - s(6), ry, tw + s(12), rh - 1, s(6), c.hover, null);
         if (playing) LZ.icon(gr, LZ.I.play, 8, c.green, tx, ry, Math.ceil(LZ.width('00', LZ.F.monoS)), rh - 1);
-        else LZ.text(gr, r.no, LZ.F.monoS, c.faint, tx, ry, s(22), rh - 1, 0);
+        else LZ.text(gr, r.no, LZ.F.monoS, c.muted, tx, ry, s(22), rh - 1, 0);
         var artW = tw > s(300) && r.artist && r.artist !== '?' && LZ.lower(r.artist) !== a.artistLow ? Math.round(tw * (wide ? 0.22 : 0.34)) : 0;
         var titleW = tw - s(30) - timeW - codecW - genreW - artW - s(8);
         LZ.text(gr, r.title, LZ.F.body, playing ? c.greenTx : c.text, tx + s(30), ry, titleW, rh - 1, 0);
@@ -2355,7 +2370,7 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
     }
     if (a.genre) music.push([LZ.I.tag, a.genre, 'p']);
     for (i = 0; i < LIB.TYPES.length; i++) if (LIB.TYPES[i][0] === a.type && a.type !== 'none') music.push([LZ.I.release, LIB.TYPES[i][1], 'n']);
-    if (plays) music.push([LZ.I.headphones, LZ.t('lib.plays', LZ.num(plays)), 'y']);
+    if (plays) music.push([LZ.I.headphones, LZ.tn('lib.plays', plays), 'y']);
     var discNo = a.discs ? (nowRow >= 0 ? a.discs[LIB.discOf(a, nowRow)].no : 0) : R.no;
     var discText = LZ.discLabel(R.media, discNo, R.total, a.discs ? a.discs.length : 0);
     if (discText) release.push([R.icon, discText, 'b']);
@@ -2367,7 +2382,7 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
     LZ.dot(gr, tx + s(4), ty + s(34), s(3.5), c.blue);
     LZ.text(gr, LZ.t('lib.album').toUpperCase(), LZ.F.label, c.muted, tx + s(16), ty + s(24), tw, s(20), 0);
     LZ.text(gr, a.album || LZ.t('lib.noAlbum'), LZ.font(25, 700), c.strong, tx, ty + s(44), tw, s(44), 0);
-    var facts = [a.year, LZ.t('lib.trackCount', a.count) + ', ' + LIB.length(a.secs)].filter(function (v) { return !!v; });
+    var facts = [a.year, LZ.tn('lib.trackCount', a.count) + ', ' + LIB.length(a.secs)].filter(function (v) { return !!v; });
     var aw = Math.min(tw * 0.5, Math.ceil(LZ.width(a.artist, LZ.F.strong)) + s(4));
     LZ.text(gr, a.artist, LZ.F.strong, c.text, tx, ty + s(90), aw, s(24), 0);
     LZ.text(gr, '  /  ' + facts.join('  /  '), LZ.F.body, c.muted, tx + aw, ty + s(90), tw - aw, s(24), 0);
@@ -2482,7 +2497,7 @@ LIB.paintPage = function (gr, it, x, y, w, h, nowId) {
         var r = rows[i], ry = ry0 + (i + dk + 1) * rh - LIB.scroll, rid = 'pg' + i, gi = a.start + i;
         if (ry >= ry0 + areaH) break;
         if (heads && heads[dk].from === i && ry > ry0) {
-            var hy = ry - rh, hd = heads[dk], hf = LZ.t('lib.trackCount', hd.count) + ', ' + LIB.length(hd.secs), hfw = Math.ceil(LZ.width(hf, LZ.F.small));
+            var hy = ry - rh, hd = heads[dk], hf = LZ.tn('lib.trackCount', hd.count) + ', ' + LIB.length(hd.secs), hfw = Math.ceil(LZ.width(hf, LZ.F.small));
             gr.FillRectangle(x + 1, hy, w - 2, rh, c.header);
             gr.DrawLine(x + 1, hy + rh - 0.5, x + w - 1, hy + rh - 0.5, 1, c.borderSoft);
             var hcw = LZ.chip(gr, (R.media || LZ.t('lib.disc')) + ' ' + hd.no, px, hy + (rh - s(18)) / 2, 'g');
@@ -2637,6 +2652,15 @@ LIB.Pics.wake = function (seconds) {
         window.Repaint();
         P.next();
     }, seconds * 1000 + 500);
+};
+// Where the fetching stands, for the settings menu of any panel (LZ.picsStatus): a break that is on, a source
+// that is left alone for a while. Written only when one of them begins or ends.
+LIB.Pics.STATUS = LZ.dataDir + 'pictures-status.json';
+LIB.Pics.note = function () {
+    var offs = {}, k, now = utils.Now();
+    for (k in this.off) if (LZ.has(this.off, k) && this.off[k] > now) offs[k] = this.off[k];
+    this.save();
+    LZ.writeJSON(this.STATUS, { ts: now, pause: this.pause > now ? this.pause : 0, off: offs });
 };
 // The settings were changed (switched on again, another token): what failed is tried anew at once.
 LIB.Pics.fresh = function () {
@@ -2935,7 +2959,7 @@ LIB.Pics.failed = function (job, why, soft) {
     if (!job || P.job !== job) return;
     window.ClearTimeout(P.guard);
     if (P.xhr) {
-        try { P.xhr.abort(); } catch (e) {}
+        try { P.xhr.abort(); } catch (e) { LZ.oops(e, 'library#4'); }
         P.xhr = null;
     }
     P.dl = '';
@@ -2949,6 +2973,7 @@ LIB.Pics.failed = function (job, why, soft) {
             P.bad[g] = 0;
             P.off[g] = utils.Now() + P.OFF;
             console.log('lizard pictures: ' + g + ' failed twice in a row and is left alone for 15 minutes');
+            P.note();
             P.wake(P.OFF);
         }
     }
@@ -3024,6 +3049,11 @@ LIB.Pics.pull = function (job, url, path) {
     return true;
 };
 LIB.Pics.fetch = function (job, url) {
+    // (the address comes out of the answer of a server: nothing but https is fetched)
+    if (!/^https:\/\/[^\/\s]+\//i.test(String(url))) {
+        this.failed(job, 'an address that is not https: ' + String(url).slice(0, 80));
+        return;
+    }
     var P = this, ext = (/\.(png|jpe?g|gif)(?:[?#].*)?$/i.exec(url) || ['', 'jpg'])[1].toLowerCase(), base = LIB.picBase(job.kind, job.name);
     // (a cover is kept under one name, whatever the picture is)
     if (job.kind === 'album') {
@@ -3128,7 +3158,7 @@ LIB.Pics.done = function (state, why, conn, quiet) {
     if (!job) return;
     window.ClearTimeout(P.guard);
     if (P.xhr) {
-        try { P.xhr.abort(); } catch (e) {}
+        try { P.xhr.abort(); } catch (e) { LZ.oops(e, 'library#5'); }
         P.xhr = null;
     }
     P.job = null;
@@ -3158,6 +3188,7 @@ LIB.Pics.done = function (state, why, conn, quiet) {
         P.queue = [];
         P.pause = utils.Now() + P.PAUSE;
         console.log('lizard pictures: three failures in a row, the next try in two minutes');
+        P.note();
         P.wake(P.PAUSE);
     } else {
         if (!(state === 'net' && conn)) P.fails = 0;
@@ -3471,7 +3502,7 @@ LIB.paintTile = function (gr, it, x, y, w) {
         if (logo) {
             // a logo is shown whole, on a white disc (most logos are drawn for a light ground)
             var lm = Math.max(logo.Width, logo.Height, 1), side = d * 0.66, lw = logo.Width * side / lm, lh = logo.Height * side / lm;
-            gr.FillEllipse(ccx, ccy, r, r, LZ.hex('#ffffff'));
+            gr.FillEllipse(ccx, ccy, r, r, c.white);
             gr.DrawImage(logo, ccx - lw / 2, ccy - lh / 2, lw, lh, 0, 0, logo.Width, logo.Height);
         } else if (img) {
             var iw = img.Width, ih = img.Height, m = Math.min(iw, ih);
@@ -3481,11 +3512,11 @@ LIB.paintTile = function (gr, it, x, y, w) {
             gr.DrawEllipse(ccx, ccy, r + ring / 2, r + ring / 2, ring, c.inset);
         } else {
             gr.FillEllipse(ccx, ccy, r, r, c.header);
-            LZ.text(gr, ref.name.charAt(0).toUpperCase(), LZ.font(30, 600), c.faint, ix, iy, d, d, 2);
+            LZ.text(gr, ref.name.charAt(0).toUpperCase(), LZ.font(30, 600), c.muted, ix, iy, d, d, 2);
         }
         gr.DrawEllipse(ccx, ccy, r - 1, r - 1, s(2), hov ? c.green : c.border);
         LZ.text(gr, ref.name, LZ.F.strong, hov ? c.greenTx : c.strong, tx + s(6), iy + d + s(8), tw - s(12), s(20), 2);
-        LZ.text(gr, LZ.t('lib.albumCount', LZ.num(ref.albums.length)), LZ.F.small, c.muted, tx + s(6), iy + d + s(28), tw - s(12), s(18), 2);
+        LZ.text(gr, LZ.tn('lib.albumCount', ref.albums.length), LZ.F.small, c.muted, tx + s(6), iy + d + s(28), tw - s(12), s(18), 2);
         return;
     }
 
@@ -3513,11 +3544,11 @@ LIB.paintTile = function (gr, it, x, y, w) {
     LZ.rrect(gr, dx, dy, dd, dd, dd / 2, c.header, c.border);
     LZ.icon(gr, LZ.I.tag, 10, c.green, dx, dy, dd, dd);
     LZ.text(gr, ref.name, LZ.F.strong, c.strong, dx + dd + s(12), y + s(9), tw - dd - s(40), s(20), 0);
-    LZ.text(gr, LZ.t('lib.albumCount', LZ.num(ref.albums.length)) + '  \u00B7  ' + LZ.t('lib.trackCount', LZ.num(ref.tracks)), LZ.F.small, c.muted,
+    LZ.text(gr, LZ.tn('lib.albumCount', ref.albums.length) + '  \u00B7  ' + LZ.tn('lib.trackCount', ref.tracks), LZ.F.small, c.muted,
         dx + dd + s(12), y + s(30), tw - dd - s(40), s(18), 0);
 };
 
-function on_paint(gr) {
+LIB.paint = function (gr) {
     var c = LZ.c, s = LZ.s, w = LIB.w, h = LIB.h, pad = s(6), st = LIB.state(), i;
     LIB.hit.reset();
     gr.Clear(c.bg);
@@ -3560,7 +3591,7 @@ function on_paint(gr) {
     else if (LIB.job) info = LZ.t('lib.refreshing');
     else if (LIB.filter) info = LZ.t('lib.filter', LIB.filter);
     else info = LIB.isPage() ? '' : LZ.t('lib.typeToFilter');      // a single album has nothing to filter
-    LZ.text(gr, info, LZ.F.small, LIB.filter ? c.greenTx : c.faint, x0 + cw * 0.4, y0, rightEdge - (x0 + cw * 0.4), hh, 1);
+    LZ.text(gr, info, LZ.F.small, LIB.filter ? c.greenTx : c.muted, x0 + cw * 0.4, y0, rightEdge - (x0 + cw * 0.4), hh, 1);
 
     // body
     var bx = x0 + s(12), by = y0 + hh + s(10), bw2 = cw - s(24) - s(10), bh = ch - hh - s(18);
@@ -3634,6 +3665,10 @@ function on_paint(gr) {
     }
     // the list of the Sort button lies over everything else
     if (LIB.sortOpen && sortRight) LIB.paintSortList(gr, sortRight, y0 + hh + s(4));
+};
+function on_paint(gr) {
+    LIB.paint(gr);
+    LZ.Kbd.ring(gr, LIB.hit);        // the keyboard cursor, over everything
 }
 
 // ---------------------------------------------------------------- mouse and keys
@@ -3811,10 +3846,20 @@ LZ.on('key', function (vkey) {
             return;
         }
     }
+    if (vkey === 27 && LIB.sortOpen) {
+        // Esc closes what lies on top first: the list of the Sort button, and the page stays
+        LIB.setSort('');
+        window.Repaint();
+        return;
+    }
     if (vkey === 8 && LIB.filter) {
         LIB.filter = LIB.filter.substr(0, LIB.filter.length - 1);
+        LIB.filterCut = new Date().getTime();
         LIB.build();
         window.Repaint();
+    } else if (vkey === 8 && new Date().getTime() - (LIB.filterCut || 0) < 700) {
+        // Backspace held down to empty the filter: the presses that follow the last letter do not leave the view
+        LIB.filterCut = new Date().getTime();
     } else if (vkey === 27 || vkey === 8) {
         LIB.back();
     } else if (vkey === 33) {
@@ -3907,6 +3952,7 @@ LZ.on('config', function (keys) {
 
 LZ.on('notify', function (name) {
     if (name === 'libPing') LZ.notify('libHere');
+    else if (name === 'roomPing') LZ.reportRoom(LIB.ROOM);
     else if (name === 'shuffleLibrary') LIB.shuffleHere();
     else if (name === 'unshuffleLibrary') LIB.inOrder();
     else if (name === 'libAsk') LIB.ask();

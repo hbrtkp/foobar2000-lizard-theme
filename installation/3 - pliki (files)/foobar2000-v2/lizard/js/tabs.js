@@ -103,7 +103,7 @@ TABS.menu = function (guid, x, y) {
     var idx = plman.FindByGUID(guid);
     if (idx < 0) return;
     var m = window.CreatePopupMenu();
-    m.AppendMenuItem(0, 1, LZ.t('tabs.close'));
+    m.AppendMenuItem(TABS.list.length > 1 ? 0 : 1, 1, LZ.t('tabs.close'));        // (the open playlist always has its tab)
     m.AppendMenuItem(TABS.list.length > 1 ? 0 : 1, 2, LZ.t('tabs.closeOthers'));
     m.AppendMenuSeparator();
     m.AppendMenuItem(plman.IsPlaylistLocked(idx) ? 1 : 0, 3, LZ.t('pl.rename'));
@@ -125,12 +125,17 @@ TABS.menu = function (guid, x, y) {
     }
 };
 
+TABS.ROOM = 300;            // points the playlist under the strip needs to be of use
 function on_size() {
     TABS.w = window.Width;
     TABS.h = window.Height;
+    LZ.reportRoom(TABS.ROOM);
 }
+LZ.on('notify', function (name) {
+    if (name === 'roomPing') LZ.reportRoom(TABS.ROOM);
+});
 
-function on_paint(gr) {
+TABS.paint = function (gr) {
     var c = LZ.c, s = LZ.s, w = TABS.w, h = TABS.h;
     TABS.hit.reset();
     gr.Clear(c.bg);
@@ -201,6 +206,10 @@ function on_paint(gr) {
     if (ah) LZ.rrect(gr, ax, ty, addW, th, s(7), c.hover, null);
     LZ.icon(gr, LZ.I.add, 10, ah ? c.strong : c.muted, ax, ty, addW, th);
     TABS.hit.add('add', ax, ty, addW, th, { click: TABS.newPlaylist, tip: LZ.t('pl.new') });
+};
+function on_paint(gr) {
+    TABS.paint(gr);
+    LZ.Kbd.ring(gr, TABS.hit);        // the keyboard cursor, over everything
 }
 
 // ---------------------------------------------------------------- mouse

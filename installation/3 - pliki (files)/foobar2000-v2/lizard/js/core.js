@@ -5,7 +5,7 @@
 // JScript Panel 3 supports ECMAScript 5 only - keep this file ES5.
 
 var LZ = {
-    VERSION: '1.1.3',
+    VERSION: '1.1.4',
     AUTHOR: 'Hubert Kapu\u015Bci\u0144ski',
     DONATE: { paypal: 'https://www.paypal.com/paypalme/hbrtkp', buycoffee: 'https://buycoffee.to/hbrtkp' },
     REPO: 'https://github.com/hbrtkp/foobar2000-lizard-theme',     // where new versions are, and where problems are reported
@@ -17,6 +17,12 @@ var LZ = {
     fontCache: {}
 };
 LZ.dataDir = LZ.root + 'data\\';
+// Some failures are expected and passed over: a file that is not there yet, an answer that is no JSON, a
+// function an older JScript Panel does not have. They leave no trace - which also hides the one that was not
+// expected. With "debug": true in config.json each of them is written to the console with its place.
+LZ.oops = function (e, where) {
+    if (LZ.cfg && LZ.cfg.debug) console.log('lizard (debug) ' + where + ': ' + (e && e.message ? e.message : e));
+};
 utils.CreateFolder(LZ.dataDir);
 
 // ---------------------------------------------------------------- basics
@@ -105,7 +111,7 @@ LZ.readText = function (path) {
     var s = '';
     try {
         s = utils.ReadUTF8(path) || '';
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'core#1'); }
     return s.charCodeAt(0) === 0xFEFF ? s.substr(1) : s;
 };
 
@@ -163,6 +169,27 @@ LZ.lower = function (s) {
     return String(s).toLowerCase();
 };
 
+// Letters with marks count as their plain letter wherever names are compared: the search ("bjork" finds
+// Bjork with dots), the filters, and the order of lists - a name that begins with a Polish, Czech or French
+// letter stands with its plain letter (L, S, Z, E ...), not after Z where its code would put it.
+LZ.FOLD = {};
+(function () {
+    var groups = ['a\u00E0\u00E1\u00E2\u00E3\u00E4\u00E5\u0105\u0101', 'c\u00E7\u0107\u010D', 'd\u010F\u0111', 'e\u00E8\u00E9\u00EA\u00EB\u0119\u011B\u0113', 'g\u011F', 'i\u00EC\u00ED\u00EE\u00EF\u012B\u0131', 'l\u0142\u013E', 'n\u00F1\u0144\u0148', 'o\u00F2\u00F3\u00F4\u00F5\u00F6\u00F8\u0151\u014D', 'r\u0159', 's\u015B\u0161\u015F\u00DF', 't\u0165\u0163', 'u\u00F9\u00FA\u00FB\u00FC\u016F\u0171\u016B', 'y\u00FD\u00FF', 'z\u017A\u017C\u017E'];
+    for (var g = 0; g < groups.length; g++) for (var k = 1; k < groups[g].length; k++) LZ.FOLD[groups[g].charAt(k)] = groups[g].charAt(0);
+})();
+// small letters, no marks
+LZ.fold = function (text) {
+    var s = String(text).toLowerCase();
+    if (/[^\x00-\x7F]/.test(s)) s = s.replace(/[^\x00-\x7F]/g, function (ch) { return LZ.FOLD[ch] || ch; });
+    return s;
+};
+// The order of two names: by their plain letters; names that differ only in marks or capitals by their code,
+// so that the order is always the same.
+LZ.byName = function (a, b) {
+    var x = LZ.fold(a), y = LZ.fold(b);
+    return x < y ? -1 : (x > y ? 1 : (a < b ? -1 : (a > b ? 1 : 0)));
+};
+
 LZ.trim = function (s) {
     return String(s).replace(/^\s+|\s+$/g, '');
 };
@@ -216,6 +243,7 @@ LZ.reportSize = function (kind) {
 
 LZ.DEFAULTS = {
     language: 'en',
+    debug: false,                // true: failures that are passed over are written to the console (LZ.oops)
     appearance: 'auto',          // auto (follow Columns UI) | dark | light
     lightPalette: 'paper',       // paper | sand | mint | slate | contrast
     layoutMain: 'lizard',
@@ -266,7 +294,25 @@ LZ.DEFAULTS = {
 };
 
 LZ.cfgPath = LZ.dataDir + 'config.json';
-LZ.cfg = LZ.defaults(LZ.readJSON(LZ.cfgPath, {}), LZ.DEFAULTS);
+LZ.cfgKept = LZ.dataDir + 'config.bak.json';
+// The settings as the file holds them. A file that cannot be read (a write that did not finish, an edit by
+// hand that went wrong) must not cost every setting: it is put aside as config.damaged.json for a look, and
+// the copy of the last settings that were good takes its place.
+LZ.cfgRead = function () {
+    var text = LZ.readText(LZ.cfgPath), o = null;
+    if (!LZ.trim(text)) return {};          // a new installation: no file yet
+    try {
+        o = JSON.parse(text);
+    } catch (e) { LZ.oops(e, 'core#2'); }
+    if (o && typeof o === 'object' && !(o instanceof Array)) return o;
+    var kept = LZ.readJSON(LZ.cfgKept, null);
+    if (!kept || typeof kept !== 'object' || kept instanceof Array) kept = {};
+    utils.WriteTextFile(LZ.dataDir + 'config.damaged.json', text);
+    LZ.writeJSON(LZ.cfgPath, kept);
+    console.log('lizard: config.json could not be read. It is kept as config.damaged.json; the settings of the last good copy (config.bak.json) are used.');
+    return kept;
+};
+LZ.cfg = LZ.defaults(LZ.cfgRead(), LZ.DEFAULTS);
 
 // Every panel has its own script engine and its own copy of the settings. A panel
 // that saves therefore sends only what IT changed (compared with what it last saw),
@@ -291,8 +337,14 @@ LZ.saveCfg = function () {
         }
     }
     if (!n) return;
-    var file = LZ.readJSON(LZ.cfgPath, null);
-    if (!file || typeof file !== 'object' || file instanceof Array) file = {};
+    var file = LZ.cfgRead();
+    // (what was just read was good: it is the copy to fall back on, kept once per start of a panel)
+    if (!LZ.cfgCopied) {
+        LZ.cfgCopied = true;
+        var n0 = 0;
+        for (k in file) if (file.hasOwnProperty(k)) n0++;
+        if (n0) LZ.writeJSON(LZ.cfgKept, file);
+    }
     for (k in patch) if (patch.hasOwnProperty(k)) file[k] = patch[k];
     LZ.writeJSON(LZ.cfgPath, file);
     LZ.notify('cfg', JSON.stringify(patch));
@@ -334,6 +386,33 @@ LZ.setWidth = function (w) {
         window.MaxWidth = w;
     }
 };
+// The sidebar and the panel on the right keep their width; the middle of the window gets what is left. In
+// a narrow window, or at a large scale of Windows, that can be too little for the page. The panel in the
+// middle says how many points it has and how many it needs ('room'); the panels at the sides then make room
+// by themselves - first the right panel folds to its strip, then, if that is not enough, the sidebar becomes
+// its rail of icons - and come back when there is room for them again. None of this touches the settings:
+// what the user chose (folded or not) stays chosen. A panel the user opens all the same is left open.
+// A brake for the case no test foresaw: a panel that has changed its width by itself five times within eight
+// seconds stops doing so until foobar2000 starts again (it stays as it is; the buttons still work).
+LZ.Brake = function () {
+    this.at = [];
+    this.locked = false;
+};
+LZ.Brake.prototype.ok = function () {
+    if (this.locked) return false;
+    var now = utils.Now();
+    this.at.push(now);
+    while (this.at.length && now - this.at[0] > 8) this.at.shift();
+    if (this.at.length > 4) {
+        this.locked = true;
+        console.log('lizard: a panel kept changing its width - making room by itself is off until foobar2000 starts again');
+        return false;
+    }
+    return true;
+};
+LZ.reportRoom = function (need) {
+    if (window.Width > 0) LZ.notify('room', Math.round(window.Width / LZ.scale) + '|' + need);
+};
 LZ.setHeight = function (lo, hi) {
     if (hi === undefined) hi = lo;
     if (LZ.sized.lo === lo && LZ.sized.hi === hi) return;
@@ -367,6 +446,15 @@ LZ.t = function (key) {
     return s;
 };
 
+// LZ.tn('key', n, arg1...) - a text that carries a count: {0} is the count with its thousands separator, and when the
+// count is exactly one the text of 'key.1' is taken ("1 album", not "1 albums"). A language that words its counts so
+// that they fit every number ("albumow: 1") simply has no 'key.1'.
+LZ.tn = function (key, n) {
+    var one = key + '.1', args = [+n === 1 && (LZ.L[one] !== undefined || (LZ.L[key] === undefined && LZ.Len[one] !== undefined)) ? one : key, LZ.num(n)];
+    for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);
+    return LZ.t.apply(null, args);
+};
+
 LZ.num = function (n) {
     n = Math.round(n);
     var neg = n < 0, s = String(Math.abs(n)), out = '';
@@ -384,7 +472,7 @@ LZ.dec = function (n, digits) {
 
 // 4:37, 1:12:43
 LZ.dur = function (sec) {
-    sec = Math.max(0, Math.round(sec));
+    sec = isFinite(sec) ? Math.max(0, Math.round(sec)) : 0;
     var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
     return h > 0 ? h + ':' + LZ.pad2(m) + ':' + LZ.pad2(s) : m + ':' + LZ.pad2(s);
 };
@@ -392,11 +480,24 @@ LZ.dur = function (sec) {
 // "18 h 42 m" below 100 hours, "1 041 h" above
 LZ.hours = function (sec) {
     var h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-    if (h >= 100) return LZ.num(h) + ' h';
-    if (h === 0) return m + ' m';
-    return h + ' h ' + m + ' m';
+    var H = LZ.t('unit.h'), M = LZ.t('unit.min');
+    if (h >= 100) return LZ.num(h) + ' ' + H;
+    if (h === 0) return m + ' ' + M;
+    return h + ' ' + H + ' ' + m + ' ' + M;
 };
 
+// What was typed for a time, in minutes: "90", "90 min", "1h", "1,5 h", "1h30", "1:30". 0: not a time.
+LZ.minutesOf = function (text) {
+    var t = LZ.trim(LZ.lower(text === undefined || text === null ? '' : text)).replace(/,/g, '.'), m;
+    if ((m = /^(\d+(?:\.\d+)?)\s*(?:m|min|mins|minut[a-z]*)?\.?$/.exec(t))) return Math.round(+m[1]);
+    if ((m = /^(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?|g|godz[a-z]*)\.?$/.exec(t))) return Math.round(+m[1] * 60);
+    if ((m = /^(\d+)\s*(?:h|hr|hrs|hours?|g|godz[a-z]*\.?|:)\s*(\d{1,2})\s*(?:m|min|mins|minut[a-z]*)?\.?$/.exec(t)) && +m[2] < 60) return +m[1] * 60 + +m[2];
+    return 0;
+};
+// a day and a month, in the order of the language ("23 Dec" / "Dec 23")
+LZ.dayLabel = function (day, month) {
+    return LZ.t('dateShort', day, LZ.monthShort(month));
+};
 LZ.monthShort = function (i) {
     return LZ.t('monthsShort').split(',')[i];
 };
@@ -432,22 +533,25 @@ LZ.toHex = function (c) {
     return '#' + h((c >> 16) & 255) + h((c >> 8) & 255) + h(c & 255);
 };
 
+// Every colour some text is written in keeps a contrast of 4.5 : 1 against the panel, the header of a card and
+// its own tinted chip, in each palette (test26.js measures it). "faint" is for what is not text: the thumb of a
+// scrollbar, a placeholder.
 LZ.PALETTES = {
     dark: {
         bg: '#0d1117', panel: '#161b22', header: '#1c2333', inset: '#0d1117', raise: '#21262d',
-        border: '#30363d', borderSoft: '#262c35', text: '#c9d1d9', strong: '#e6edf3', muted: '#7d8590',
+        border: '#30363d', borderSoft: '#262c35', text: '#c9d1d9', strong: '#e6edf3', muted: '#848b96',
         faint: '#484f58', green: '#3fb950', greenTx: '#56d364', greenBd: '#238636', blue: '#58a6ff',
-        red: '#f85149', orange: '#d29922', orangeBd: '#9e6a03', purple: '#bc8cff', cyan: '#39c5cf',
+        red: '#f95f58', orange: '#d29922', orangeBd: '#9e6a03', purple: '#bc8cff', cyan: '#39c5cf',
         yellow: '#e3b341', track: '#252c37',
         h0: '#1b2028', h1: '#0e4429', h2: '#006d32', h3: '#26a641', h4: '#39d353',
         tint: 0.16
     },
     light: {
         bg: '#f6f8fa', panel: '#ffffff', header: '#eef1f5', inset: '#f6f8fa', raise: '#f3f5f8',
-        border: '#d0d7de', borderSoft: '#e4e8ec', text: '#1f2328', strong: '#1f2328', muted: '#656d76',
-        faint: '#afb8c1', green: '#1a7f37', greenTx: '#1a7f37', greenBd: '#4ac26b', blue: '#0969da',
-        red: '#cf222e', orange: '#9a6700', orangeBd: '#d4a72c', purple: '#8250df', cyan: '#1b7c83',
-        yellow: '#bf8700', track: '#e4e8ec',
+        border: '#d0d7de', borderSoft: '#e4e8ec', text: '#1f2328', strong: '#1f2328', muted: '#5e656e',
+        faint: '#afb8c1', green: '#1a7f37', greenTx: '#197834', greenBd: '#4ac26b', blue: '#0861c9',
+        red: '#bf1f2b', orange: '#895c00', orangeBd: '#d4a72c', purple: '#7648ca', cyan: '#1b7c83',
+        yellow: '#966a00', track: '#e4e8ec',
         h0: '#ebedf0', h1: '#9be9a8', h2: '#40c463', h3: '#30a14e', h4: '#216e39',
         tint: 0.14
     }
@@ -456,9 +560,9 @@ LZ.PALETTES = {
 // Light palette variants.
 LZ.LIGHT_VARIANTS = {
     paper: {},
-    sand: { bg: '#f4efe4', panel: '#fffcf5', header: '#ece4d3', inset: '#f4efe4', raise: '#efe8da', border: '#d9ccb2', borderSoft: '#e6dcc8', text: '#2b2418', strong: '#2b2418', green: '#5f7a12', greenTx: '#5f7a12', greenBd: '#9db547' },
-    mint: { bg: '#ecf6f0', panel: '#fbfefc', header: '#dff0e6', inset: '#ecf6f0', raise: '#e5f2ea', border: '#bfdccb', borderSoft: '#d3e8db', text: '#14261c', strong: '#14261c', green: '#0f7b4a', greenTx: '#0f7b4a', greenBd: '#4fb985' },
-    slate: { bg: '#e9edf2', panel: '#f7f9fb', header: '#dde3ea', inset: '#e9edf2', raise: '#e2e7ee', border: '#c3ccd6', borderSoft: '#d4dbe3', text: '#1c2430', strong: '#1c2430', green: '#2f7d5b', greenTx: '#2f7d5b', greenBd: '#6bb592' },
+    sand: { bg: '#f4efe4', panel: '#fffcf5', header: '#ece4d3', inset: '#f4efe4', raise: '#efe8da', border: '#d9ccb2', borderSoft: '#e6dcc8', text: '#2b2418', strong: '#2b2418', green: '#5f7a12', greenTx: '#577011', greenBd: '#9db547' },
+    mint: { bg: '#ecf6f0', panel: '#fbfefc', header: '#dff0e6', inset: '#ecf6f0', raise: '#e5f2ea', border: '#bfdccb', borderSoft: '#d3e8db', text: '#14261c', strong: '#14261c', green: '#0f7b4a', greenTx: '#0e7647', greenBd: '#4fb985' },
+    slate: { bg: '#e9edf2', panel: '#f7f9fb', header: '#dde3ea', inset: '#e9edf2', raise: '#e2e7ee', border: '#c3ccd6', borderSoft: '#d4dbe3', text: '#1c2430', strong: '#1c2430', green: '#2f7d5b', greenTx: '#2b7253', greenBd: '#6bb592' },
     contrast: { bg: '#ffffff', panel: '#ffffff', header: '#f0f0f0', inset: '#ffffff', raise: '#f0f0f0', border: '#1f2328', borderSoft: '#8c959f', text: '#000000', strong: '#000000', muted: '#3d444d', green: '#0b6b2a', greenTx: '#0b6b2a', greenBd: '#0b6b2a' }
 };
 
@@ -489,6 +593,8 @@ LZ.buildPalette = function () {
     c.blueBd = LZ.mix(c.panel, c.blue, 0.5);
     c.redBd = LZ.mix(c.panel, c.red, 0.5);
     c.purpleBd = LZ.mix(c.panel, c.purple, 0.5);
+    c.white = LZ.hex('#ffffff');
+    c.shadow = LZ.mix(c.bg, LZ.hex('#000000'), 0.12);         // under what floats above a page: a list that opened, a card
     c.sel = LZ.mix(c.panel, c.blue, dark ? 0.14 : 0.12);
     c.hover = LZ.mix(c.panel, c.strong, dark ? 0.05 : 0.04);
     c.heat = [c.h0, c.h1, c.h2, c.h3, c.h4];
@@ -693,7 +799,7 @@ LZ.svgImage = function (name, px, colour, filled, stroke) {
         try {
             img = utils.LoadSVG('<svg xmlns="http://www.w3.org/2000/svg" width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="' +
                 (filled ? hex : 'none') + '" stroke="' + hex + '" stroke-width="' + stroke + '" stroke-linecap="round" stroke-linejoin="round">' + LZ.SVG[name] + '</svg>') || null;
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'core#3'); }
         LZ.svgCache[k] = img;
         LZ.svgCount++;
     }
@@ -743,13 +849,16 @@ LZ.chipWidth = function (text, font) {
     return Math.ceil(LZ.width(text, font || LZ.F.monoS)) + LZ.s(12);
 };
 
-// Draws a small rounded chip and returns its width.
-LZ.chip = function (gr, text, x, y, kind, font, pill) {
+// Draws a small rounded chip and returns its width. With max given the chip is never wider
+// than that: its text is cut short with dots, and a chip with no room left is not drawn (0).
+LZ.chip = function (gr, text, x, y, kind, font, pill, max) {
     font = font || LZ.F.monoS;
     var col = LZ.chipColours(kind);
-    var w = LZ.chipWidth(text, font), h = LZ.s(18);
+    var full = LZ.chipWidth(text, font), w = max === undefined ? full : Math.min(full, Math.floor(max)), h = LZ.s(18);
+    if (w < LZ.s(24) && w < full) return 0;
     LZ.rrect(gr, x, y, w, h, pill ? h / 2 : LZ.s(5), col[1], col[2]);
-    LZ.text(gr, text, font, col[0], x, y, w, h, 2);
+    if (w < full) LZ.text(gr, text, font, col[0], x + LZ.s(6), y, w - LZ.s(10), h, 0);
+    else LZ.text(gr, text, font, col[0], x, y, w, h, 2);
     return w;
 };
 
@@ -858,31 +967,42 @@ LZ.About = {
         var x = x0 + s(8) + s(14), w = cw - s(16) - s(28), y = top + s(12);
         gr.PushLayer(x0 + s(9), top + 1, cw - s(18), boxH - 2);
         hit.within(top + 1, top + boxH - 1);
+        // A low panel (a small window, a large scale of Windows) has no room for all of it. What goes first is what
+        // is only read - the line about the data folder, then the rights, then the headings of the addresses and
+        // some air - so that the three addresses, which are what one comes here to click, always fit.
+        var labels = 0;
+        for (i = 0; i < links.length; i++) if (links[i][0]) labels++;
+        var rows = function (h) { return links.length * (h + s(4)); };
+        var need = [s(12) + s(58) + s(52) + labels * s(24) + rows(s(48)) + s(40), s(12) + s(58) + s(52) + labels * s(24) + rows(s(48)), s(12) + s(58) + labels * s(24) + rows(s(48)), s(12) + s(58) + rows(s(40))];
+        var tight = 0;
+        while (tight < 3 && need[tight] > boxH) tight++;
         var name = 'lizard ' + LZ.VERSION, nw = Math.ceil(LZ.width(name, LZ.F.title));
         LZ.text(gr, name, LZ.F.title, c.strong, x, y, w, s(30), 0);
         LZ.text(gr, LZ.t('about.for'), LZ.F.small, c.muted, x + nw + s(8), y + s(3), w - nw - s(8), s(30), 0);
         y += s(34);
         LZ.text(gr, LZ.t('about.author', LZ.AUTHOR), LZ.F.body, c.strong, x, y, w, s(22), 0);
         y += s(24);
-        LZ.para(gr, LZ.t('about.rights', LZ.AUTHOR) + ' ' + LZ.t('about.free'), LZ.F.small, c.muted, x, y, w, s(48));
-        y += s(52);
+        if (tight < 2) {
+            LZ.para(gr, LZ.t('about.rights', LZ.AUTHOR) + ' ' + LZ.t('about.free'), LZ.F.small, c.muted, x, y, w, s(48));
+            y += s(52);
+        }
         for (i = 0; i < links.length; i++) {
-            if (links[i][0]) {
+            if (links[i][0] && tight < 3) {
                 LZ.text(gr, LZ.t(links[i][0]).toUpperCase(), LZ.F.label, c.muted, x, y, w, s(24), 0);
                 y += s(24);
             }
             // a row for each address: a click opens the page in the browser
-            var id = 'ablink' + i, hov = hit.hover === id, rh = s(48), bs = s(34), url = links[i][2];
+            var id = 'ablink' + i, hov = hit.hover === id, rh = tight < 3 ? s(48) : s(40), bs = tight < 3 ? s(34) : s(28), url = links[i][2];
             LZ.rrect(gr, x - s(6), y + s(1), w + s(12), rh - s(2), s(8), hov ? c.hover : c.raise, hov ? c.greenBd : c.border);
             LZ.rrect(gr, x, y + (rh - bs) / 2, bs, bs, s(8), c.panel, c.border);
             LZ.icon(gr, LZ.I.link, 11, hov ? c.green : c.muted, x, y + (rh - bs) / 2, bs, bs);
-            LZ.text(gr, links[i][1], LZ.F.body, c.strong, x + bs + s(10), y + s(6), w - bs - s(14), s(18), 0);
-            LZ.text(gr, url.replace(/^https?:\/\/(www\.)?/, ''), LZ.F.small, hov ? c.green : c.greenTx, x + bs + s(10), y + s(24), w - bs - s(14), s(18), 0);
+            LZ.text(gr, links[i][1], LZ.F.body, c.strong, x + bs + s(10), y + (tight < 3 ? s(6) : s(3)), w - bs - s(14), s(18), 0);
+            LZ.text(gr, url.replace(/^https?:\/\/(www\.)?/, ''), LZ.F.small, hov ? c.green : c.greenTx, x + bs + s(10), y + (tight < 3 ? s(24) : s(20)), w - bs - s(14), s(18), 0);
             hit.add(id, x - s(6), y, w + s(12), rh, { click: (function (u) { return function () { LZ.About.open(u); }; })(url), tip: LZ.t('about.open', url) });
             y += rh + s(4);
         }
         y += s(6);
-        LZ.para(gr, LZ.t('about.data'), LZ.F.small, c.muted, x, y, w, s(34));
+        if (tight < 1) LZ.para(gr, LZ.t('about.data'), LZ.F.small, c.muted, x, y, w, s(34));
         hit.within();
         gr.PopLayer();
     }
@@ -933,10 +1053,20 @@ LZ.Edit.prototype.insert = function (str) {
         this.all = false;
     }
     str = str.substr(0, Math.max(0, this.max - this.text.length));
+    // (the text is full: half an emoji is not taken)
+    if (/[\uD800-\uDBFF]$/.test(str) && this.text.length + str.length >= this.max) str = str.substr(0, str.length - 1);
+    if (/^[\uDC00-\uDFFF]/.test(str) && !/[\uD800-\uDBFF]$/.test(this.text.substr(0, this.caret))) str = str.substr(1);
     this.text = this.text.substr(0, this.caret) + str + this.text.substr(this.caret);
     this.caret += str.length;
 };
 
+// One character back (-1) or on (1) from position i. The two halves an emoji is made of are one character.
+LZ.Edit.prototype.next = function (i, dir) {
+    var t = this.text, j = i + dir, hi = /[\uD800-\uDBFF]/, lo = /[\uDC00-\uDFFF]/;
+    if (dir < 0 && j > 0 && lo.test(t.charAt(j)) && hi.test(t.charAt(j - 1))) j--;
+    if (dir > 0 && j < t.length && hi.test(t.charAt(i)) && lo.test(t.charAt(j))) j++;
+    return Math.max(0, Math.min(t.length, j));
+};
 LZ.Edit.prototype.clear = function () {
     this.text = '';
     this.caret = 0;
@@ -970,19 +1100,19 @@ LZ.Edit.prototype.key = function (vkey) {
         if (this.all) {
             this.clear();
         } else if (vkey === 8 && this.caret > 0) {
-            var from = ctrl ? this.word(-1) : this.caret - 1;
+            var from = ctrl ? this.word(-1) : this.next(this.caret, -1);
             this.text = this.text.substr(0, from) + this.text.substr(this.caret);
             this.caret = from;
         } else if (vkey === 46 && this.caret < this.text.length) {
-            this.text = this.text.substr(0, this.caret) + this.text.substr(ctrl ? this.word(1) : this.caret + 1);
+            this.text = this.text.substr(0, this.caret) + this.text.substr(ctrl ? this.word(1) : this.next(this.caret, 1));
         }
         return this.text !== before ? 'text' : 'caret';
     }
     if (vkey === 37 || vkey === 39 || vkey === 36 || vkey === 35) {
         if (vkey === 36 || (this.all && vkey === 37)) this.caret = 0;
         else if (vkey === 35 || (this.all && vkey === 39)) this.caret = this.text.length;
-        else if (vkey === 37) this.caret = ctrl ? this.word(-1) : Math.max(0, this.caret - 1);
-        else this.caret = ctrl ? this.word(1) : Math.min(this.text.length, this.caret + 1);
+        else if (vkey === 37) this.caret = ctrl ? this.word(-1) : this.next(this.caret, -1);
+        else this.caret = ctrl ? this.word(1) : this.next(this.caret, 1);
         this.all = false;
         return 'caret';
     }
@@ -1192,6 +1322,11 @@ LZ.Hit.prototype.click = function (x, y, kind) {
         }
         LZ.Input.finish(false);
     }
+    // (the mouse has taken over: the keyboard cursor goes)
+    if (LZ.Kbd.id) {
+        LZ.Kbd.id = '';
+        window.Repaint();
+    }
     var r = this.find(x, y);
     if (r && r[kind || 'click']) {
         r[kind || 'click'](x, y, r);
@@ -1199,6 +1334,89 @@ LZ.Hit.prototype.click = function (x, y, kind) {
     }
     return false;
 };
+
+// The keyboard reaches what the mouse reaches. Every panel has its click areas; Tab and Shift+Tab move a
+// cursor from one to the next (in the order they are drawn: from the top down), Enter clicks the one it is on,
+// Esc takes the cursor away. A ring shows where it is. The keys a panel had before stay as they were (arrows
+// scroll, letters filter, Enter plays the selected row): the cursor only adds a way in. While text is typed
+// the keys belong to the text.
+LZ.Kbd = {
+    id: '',             // the area the cursor is on, by its name (areas are made anew at every paint)
+    hit: null,          // the click areas of this panel (given by its paint)
+    w: 0, h: 0,
+    // the areas the cursor can stand on: what can be clicked and is in view. A list or a card that lies over the
+    // page (its closer covers the panel) keeps the cursor to itself.
+    list: function () {
+        var hit = this.hit, out = [], seen = {}, i, from = 0;
+        if (!hit) return out;
+        var big = this.w * this.h * 0.6;
+        for (i = 0; i < hit.items.length; i++) if (hit.items[i].click && hit.items[i].w * hit.items[i].h >= big) from = i + 1;
+        for (i = hit.items.length - 1; i >= from; i--) {
+            var r = hit.items[i], cy = r.y + r.h / 2;
+            if (!r.click || r.w <= 0 || r.h <= 0 || seen[r.id]) continue;
+            if (r.x + r.w <= 0 || r.x >= this.w || cy < 0 || cy >= this.h) continue;
+            if (r.ct !== undefined && (cy < r.ct || cy >= r.cb)) continue;
+            seen[r.id] = true;
+            out.unshift(r);
+        }
+        return out;
+    },
+    at: function (list) {
+        for (var i = 0; i < list.length; i++) if (list[i].id === this.id) return i;
+        return -1;
+    },
+    step: function (dir) {
+        var list = this.list(), n = list.length;
+        if (!n) return;
+        var i = this.at(list);
+        i = i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n;
+        this.id = list[i].id;
+        var r = list[i];
+        LZ.tip(r.tip ? (typeof r.tip === 'function' ? r.tip(r) : r.tip) : '');
+        window.Repaint();
+    },
+    // true: the key was the cursor's
+    key: function (vkey) {
+        if (vkey === 9) {
+            this.step(utils.IsKeyPressed(0x10) ? -1 : 1);
+            return true;
+        }
+        if (!this.id) return false;
+        if (vkey === 27) {
+            this.id = '';
+            LZ.tip('');
+            window.Repaint();
+            return true;
+        }
+        if (vkey === 13) {
+            var list = this.list(), i = this.at(list);
+            if (i < 0) return false;
+            var r = list[i];
+            r.click(Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2), r);
+            window.Repaint();
+            return true;
+        }
+        return false;
+    },
+    // at the end of a paint: the ring around the area the cursor is on (only while the panel has the keyboard)
+    ring: function (gr, hit) {
+        this.hit = hit;
+        this.w = window.Width;
+        this.h = window.Height;
+        if (!this.id || LZ.focused === false) return;
+        var list = this.list(), i = this.at(list);
+        if (i < 0) return;
+        var r = list[i], top = r.ct !== undefined ? Math.max(r.y, r.ct) : r.y, bottom = r.ct !== undefined ? Math.min(r.y + r.h, r.cb) : r.y + r.h;
+        var x = Math.max(1, r.x), w = Math.min(this.w - 1, r.x + r.w) - x, rad = Math.min(LZ.s(8), Math.max(2, Math.floor((bottom - top) / 2)));
+        if (w < 4 || bottom - top < 4) return;
+        LZ.rrect(gr, x, top, w, bottom - top, rad, null, LZ.c.blue);
+        LZ.rrect(gr, x + 1, top + 1, w - 2, bottom - top - 2, Math.max(1, rad - 1), null, LZ.c.blue);
+    }
+};
+// (a panel asks for all keys - Tab and Enter too; a JScript Panel that does not know the setting keeps its own)
+try {
+    window.DlgCode = 0x0004;
+} catch (e) { LZ.oops(e, 'core#4'); }
 
 LZ.tooltip = window.CreateTooltip('Segoe UI', 13 * LZ.scale);
 LZ.tip = function (text) {
@@ -1217,7 +1435,7 @@ LZ.tip = function (text) {
 
 // ---------------------------------------------------------------- track helpers
 
-LZ.TRACK_PATTERN = [
+LZ.TRACK_FIELDS = [
     '$if2(%title%,%filename%)', '$if2(%artist%,?)', '%album%', '$left(%date%,4)', '$meta(genre,0)',
     '$meta_num(genre)', '%codec%', '%__bitspersample%', '%samplerate%', '%bitrate%',
     '%replaygain_album_gain%', '%replaygain_track_gain%', '%length_seconds%', '%jsp3_loved%',
@@ -1225,11 +1443,17 @@ LZ.TRACK_PATTERN = [
     '$if2(%album artist%,%artist%)', '%added%', '[%jsp3_first_played%]', '[%jsp3_last_played%]',
     '%filesize_natural%', '$directory_path(%path%)', '%tracknumber%', '%jsp3_skipcount%', '$upper($ext(%path%))',
     '$info(codec_profile)'
-].join('\t');
+];
+LZ.TRACK_PATTERN = LZ.TRACK_FIELDS.join('\t');
 
 LZ.trackInfo = function (handle) {
     if (!handle) return null;
     var p = LZ.tf(LZ.TRACK_PATTERN).EvalWithMetadb(handle).split('\t');
+    // a tag that itself holds a tab shifts every field after it: such a track is read again, field by field
+    if (p.length > LZ.TRACK_FIELDS.length) {
+        p = [];
+        for (var f = 0; f < LZ.TRACK_FIELDS.length; f++) p.push(LZ.tf(LZ.TRACK_FIELDS[f]).EvalWithMetadb(handle).replace(/[\t\r\n]+/g, ' '));
+    }
     var num = function (v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; };
     return {
         handle: handle,
@@ -1337,7 +1561,7 @@ LZ.Art = {
                     img.Dispose();
                     img = small;
                 }
-            } catch (e) {}
+            } catch (e) { LZ.oops(e, 'core#5'); }
         }
         return img;
     },
@@ -1521,7 +1745,7 @@ LZ.mainMenuList = function () {
     var list = null;
     try {
         list = JSON.parse(fb.EnumerateMainMenuCommands());
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'core#6'); }
     LZ.menuKept = list ? { at: now, list: list } : null;
     return list;
 };
@@ -1667,7 +1891,7 @@ LZ.PlMenu = {
             if (guid === skipGuid) continue;
             try {
                 locked = plman.GetPlaylistLockFilterMask(i) & 1;
-            } catch (e) {}
+            } catch (e) { LZ.oops(e, 'core#7'); }
             if (locked) continue;
             if (first) sub.AppendMenuSeparator();
             first = false;
@@ -1690,7 +1914,7 @@ LZ.PlMenu = {
         if (idx < 0 || !list || !list.Count) return true;
         try {
             plman.UndoBackup(idx);
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'core#8'); }
         plman.InsertPlaylistItems(idx, plman.GetPlaylistItemCount(idx), list, false);
         return true;
     }
@@ -2263,6 +2487,37 @@ LZ.Pending = {
     }
 };
 
+// Where the fetching of pictures stands, as lines for the settings menu: how many names have a picture, how
+// many have none anywhere, how many are tried again later; a break that is on; what went wrong last. (The
+// library browser does the fetching and keeps these files; any panel can read them.)
+LZ.PIC_SOURCES = { caa: 'Cover Art Archive', wikimedia: 'Wikimedia', discogs: 'Discogs', 'musicbrainz.org': 'MusicBrainz' };
+LZ.picsStatus = function () {
+    var known = LZ.readJSON(LZ.dataDir + 'pictures.json', null), st = LZ.readJSON(LZ.dataDir + 'pictures-status.json', null);
+    var n = { ok: 0, none: 0, net: 0 }, out = [], last = null, k, now = utils.Now();
+    if (known && typeof known === 'object' && !(known instanceof Array)) {
+        for (k in known) {
+            var e = known[k];
+            if (!known.hasOwnProperty(k) || !e || typeof e.s !== 'string') continue;
+            n[e.s === 'ok' || e.s === 'none' ? e.s : 'net']++;
+            if (typeof e.e === 'string' && e.e && typeof e.t === 'number' && (!last || e.t > last.t)) last = e;
+        }
+    }
+    if (!(n.ok + n.none + n.net)) return out;
+    var clock = function (ts) {
+        var d = new Date(ts * 1000);
+        return d.getHours() + ':' + LZ.pad2(d.getMinutes());
+    };
+    out.push(LZ.t('pics.status', LZ.num(n.ok), LZ.num(n.none), LZ.num(n.net)));
+    if (LZ.fits(st, { ts: 'n', pause: 'n' })) {
+        if (st.pause > now) out.push(LZ.t('pics.paused', clock(st.pause)));
+        if (st.off && typeof st.off === 'object') {
+            for (k in st.off) if (st.off.hasOwnProperty(k) && typeof st.off[k] === 'number' && st.off[k] > now) out.push(LZ.t('pics.sourceOff', LZ.PIC_SOURCES[k] || k, clock(st.off[k])));
+        }
+    }
+    if (last && now - last.t < 86400) out.push(LZ.t('pics.lastError', String(last.e).replace(/\s+/g, ' ').slice(0, 90)));
+    return out;
+};
+
 // ---------------------------------------------------------------- settings menu (shared)
 
 LZ.settingsMenu = function (x, y) {
@@ -2319,6 +2574,10 @@ LZ.settingsMenu = function (x, y) {
     var pic = window.CreatePopupMenu(), picCfg = LZ.cfg.pics || { on: false, discogs: '' };
     pic.AppendMenuItem(picCfg.on ? 8 : 0, 44, LZ.t('pics.on'));
     pic.AppendMenuItem(0, 45, LZ.t('pics.discogs') + (picCfg.discogs ? '  \u2713' : ''));
+    // where the fetching stands (greyed lines: to read, not to click)
+    var picLines = LZ.picsStatus();
+    if (picLines.length) pic.AppendMenuSeparator();
+    for (i = 0; i < picLines.length; i++) pic.AppendMenuItem(1, 46, picLines[i]);
     pic.AppendTo(m, 0, LZ.t('pics.title'));
     lay.AppendTo(m, 0, LZ.t('settings.layouts'));
     // sleep timer (the player bar keeps it) and the backup
@@ -2444,8 +2703,12 @@ LZ.settingsMenu = function (x, y) {
         var arg = id === 110 ? 'off' : (id === 131 ? 'album' : (id === 130 ? 'ask' : String(mins[id - 111])));
         if (arg === 'ask') {
             v = LZ.ask(LZ.t('sleep.customPrompt'), LZ.t('sleep.title'), '20');
-            if (v === null || !(parseInt(v, 10) > 0)) return;
-            arg = String(parseInt(v, 10));
+            if (v === null) return;
+            if (!LZ.minutesOf(v)) {
+                LZ.say(LZ.t('sleep.bad'));
+                return;
+            }
+            arg = String(LZ.minutesOf(v));
         }
         if (typeof PB !== 'undefined' && PB.Sleep) PB.Sleep.cmd(arg);
         else LZ.notify('cmd', 'sleep:' + arg);
@@ -2485,6 +2748,14 @@ LZ.Backup = {
     // settings that belong to this installation or this moment, not to a backup
     SKIP: /Guid$|^(playsV|seekV|place|side|shuffle|shuffleFrom|shuffleScope|shuffleLabel|sleepAt|sleepAlbum|lovedStale|libSourceSort|barsApplied|recentPlaylists)$/,
     HISTORY: ['plays', 'lastfm'],
+    // A backup is a file that is passed on (to another computer, to someone who helps): what opens an account -
+    // the API key of Last.fm, the token of Discogs - stays out of it. Restoring keeps the ones that are set.
+    withoutKeys: function (cfg) {
+        cfg = LZ.clone(cfg || {});
+        if (cfg.lastfm && typeof cfg.lastfm === 'object') delete cfg.lastfm.apiKey;
+        if (cfg.pics && typeof cfg.pics === 'object') delete cfg.pics.discogs;
+        return cfg;
+    },
     files: function () {
         if (!utils.IsFolder(this.dir)) return [];
         return utils.ListFiles(this.dir).toArray().filter(function (f) { return /\\lizard-backup-[^\\]*\.json$/i.test(f); }).sort().reverse();
@@ -2559,7 +2830,7 @@ LZ.Backup = {
             utils.CreateFolder(self.dir);
             var ok = LZ.writeJSON(self.dir + name, {
                 lizard: 'backup', v: 1, made: utils.Now(), version: LZ.VERSION, library: total, tracks: count,
-                config: LZ.readJSON(LZ.cfgPath, {}), stats: stats, files: files
+                config: self.withoutKeys(LZ.readJSON(LZ.cfgPath, {})), stats: stats, files: files
             });
             self.busy = false;
             LZ.say('');
@@ -2625,6 +2896,9 @@ LZ.Backup = {
             var cfg = doc.config || {}, keys = [];
             for (k in cfg) {
                 if (!cfg.hasOwnProperty(k) || self.SKIP.test(k) || !LZ.DEFAULTS.hasOwnProperty(k)) continue;
+                // (a backup carries no keys of accounts: the ones set here stay)
+                if (k === 'lastfm' && cfg[k] && typeof cfg[k] === 'object' && !cfg[k].apiKey) cfg[k].apiKey = LZ.cfg.lastfm.apiKey;
+                if (k === 'pics' && cfg[k] && typeof cfg[k] === 'object' && !cfg[k].discogs) cfg[k].discogs = (LZ.cfg.pics || {}).discogs || '';
                 if (JSON.stringify(LZ.cfg[k]) === JSON.stringify(cfg[k])) continue;
                 LZ.cfg[k] = cfg[k];
                 keys.push(k);
@@ -2636,7 +2910,6 @@ LZ.Backup = {
             // the lists that are kept follow what was restored
             LZ.Side.rebuild('history');
             LZ.Side.rebuild('loved');
-            LZ.notify('history');
             // the statistics, when this is their panel, read the history again
             if (typeof SD !== 'undefined' && SD.loadHistory) {
                 SD.LFM.load();
@@ -2946,7 +3219,7 @@ LZ.Play = {
         var key = LZ.tf('$directory_path(%path%)\t%album%').EvalWithMetadb(np), dir = key.split('\t')[0], found = null;
         try {
             found = fb.GetLibraryItems('%path% HAS "' + dir.replace(/"/g, '') + '"');
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'core#9'); }
         if (!found) return false;
         found.SortByFormat('%discnumber% | %tracknumber% | %filename%', 1);
         var keys = LZ.tf('$directory_path(%path%)\t%album%').EvalWithMetadbs(found).toArray();
@@ -3034,7 +3307,7 @@ LZ.Queue = {
         var list = null, found = null;
         try {
             list = fb.GetLibraryItems('%path% IS "' + String(entry.path).replace(/"/g, '') + '"');
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'core#10'); }
         if (!list) return null;
         var ids = LZ.tf(this.ID).EvalWithMetadbs(list).toArray();
         for (var i = 0; i < ids.length && !found; i++) if (ids[i] === entry.id) found = list.GetItem(i);
@@ -3050,7 +3323,7 @@ LZ.Queue = {
             var query = part.map(function (e) { return '%path% IS "' + String(e.path).replace(/"/g, '') + '"'; }).join(' OR ');
             try {
                 list = fb.GetLibraryItems(query);
-            } catch (e) {}
+            } catch (e) { LZ.oops(e, 'core#11'); }
             if (!list) continue;
             var ids = LZ.tf(this.ID).EvalWithMetadbs(list).toArray();
             for (i = 0; i < ids.length; i++) {
@@ -3256,10 +3529,9 @@ LZ.Toast = {
         var method = LZ.Toast.method();
         // A way of starting the script that has not proved itself yet (and every
         // test) is checked through the short log the script keeps.
-        if (LZ.Toast.test || t.launchOk !== method) {
-            utils.WriteTextFile(dir + 'toast-log.txt', '');
-            LZ.Toast.checkLater(dir, args, method, LZ.Toast.test);
-        }
+        // (the script adds a few lines to its log at every start: emptied each time, the log holds the last start only)
+        utils.WriteTextFile(dir + 'toast-log.txt', '');
+        if (LZ.Toast.test || t.launchOk !== method) LZ.Toast.checkLater(dir, args, method, LZ.Toast.test);
         if (!LZ.Toast.launch(args, method)) LZ.Toast.launch(args, 'run');
     },
     // Windows PowerShell by its full path: a bare "powershell.exe" is not found by
@@ -3269,7 +3541,7 @@ LZ.Toast = {
         var roots = [], i;
         try {
             roots.push(new ActiveXObject('WScript.Shell').ExpandEnvironmentStrings('%SystemRoot%'));
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'core#12'); }
         var drives = ['C', 'D', 'E', 'F'];
         for (i = 0; i < drives.length; i++) roots.push(drives[i] + ':\\Windows');
         for (i = 0; i < roots.length; i++) {
@@ -3342,7 +3614,7 @@ function on_notify_data(name, info) {
         var patch = null, keys = [];
         try {
             patch = typeof info === 'string' ? JSON.parse(info) : LZ.clone(info);
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'core#13'); }
         if (!patch) return;
         for (var k in patch) {
             if (!patch.hasOwnProperty(k)) continue;
@@ -3390,10 +3662,16 @@ LZ.typing = function () {
     return false;        // panels with a text field of their own replace this
 };
 
+// The volume as a position of the slider: p in 0..1 is 50*log10(p) dB (p = 0.01 gives -100 dB, silence).
+// One step - a key, a notch of the wheel - is a twentieth of the slider.
+LZ.volToPos = function (db) {
+    return db <= -100 ? 0 : LZ.clamp(Math.pow(10, db / 50), 0, 1);
+};
+LZ.posToVol = function (p) {
+    return p <= 0.01 ? -100 : LZ.clamp(50 * Math.log(p) / Math.LN10, -100, 0);
+};
 LZ.volumeStep = function (dir) {
-    var p = fb.Volume <= -100 ? 0 : LZ.clamp(Math.pow(10, fb.Volume / 50), 0, 1);
-    p = LZ.clamp(p + dir * 0.05, 0, 1);
-    fb.Volume = p <= 0.01 ? -100 : LZ.clamp(50 * Math.log(p) / Math.LN10, -100, 0);
+    fb.Volume = LZ.posToVol(LZ.clamp(LZ.volToPos(fb.Volume) + dir * 0.05, 0, 1));
 };
 
 LZ.ateSpace = false;
@@ -3436,6 +3714,7 @@ function on_key_down(vkey) {
         LZ.Input.key(vkey);
         return;
     }
+    if (!LZ.typing() && LZ.Kbd.key(vkey)) return;
     if (!LZ.typing() && LZ.shortcut(vkey)) return;
     LZ.emit('key', vkey);
 }

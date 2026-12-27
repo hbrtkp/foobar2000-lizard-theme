@@ -66,11 +66,11 @@ function on_paint(gr) {
         return;
     }
     var left = LZ.t('foot.tracks', LZ.num(FT.count)) + '   \u00B7   ' + LZ.t('foot.time', FT.length(FT.seconds));
-    LZ.text(gr, left, LZ.F.small, c.muted, x, 0, tw * 0.6, ch, 0);
-    if (FT.selCount > 1) {
-        var right = LZ.t('foot.selected', LZ.num(FT.selCount)) + '   \u00B7   ' + FT.length(FT.selSeconds);
-        LZ.text(gr, right, LZ.F.small, c.greenTx, x + tw * 0.4, 0, tw * 0.6, ch, 1);
-    }
+    // the selection on the right takes what it needs (up to half); the playlist on the left gets the rest
+    var right = FT.selCount > 1 ? LZ.t('foot.selected', LZ.num(FT.selCount)) + '   \u00B7   ' + FT.length(FT.selSeconds) : '';
+    var rw = right ? Math.min(Math.ceil(LZ.width(right, LZ.F.small)) + s(4), Math.floor(tw / 2)) : 0, lw = tw - rw - (rw ? s(12) : 0);
+    if (lw > 0) LZ.text(gr, left, LZ.F.small, c.muted, x, 0, lw, ch, 0);
+    if (rw > s(30)) LZ.text(gr, right, LZ.F.small, c.greenTx, x + tw - rw, 0, rw, ch, 1);
 }
 
 function on_mouse_rbtn_up(x, y) {

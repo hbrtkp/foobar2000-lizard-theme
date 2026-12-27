@@ -41,14 +41,9 @@ PB.refresh = function () {
 
 // ---------------------------------------------------------------- volume mapping
 
-// Perceptual slider: position p in 0..1 maps to 50*log10(p) dB (p = 0.01 gives -100 dB).
-PB.volToPos = function (db) {
-    return db <= -100 ? 0 : LZ.clamp(Math.pow(10, db / 50), 0, 1);
-};
-
-PB.posToVol = function (p) {
-    return p <= 0.01 ? -100 : LZ.clamp(50 * Math.log(p) / Math.LN10, -100, 0);
-};
+// (the curve of the slider is shared with the keys: LZ.volToPos, LZ.posToVol in core.js)
+PB.volToPos = LZ.volToPos;
+PB.posToVol = LZ.posToVol;
 
 // ---------------------------------------------------------------- play log
 
@@ -184,18 +179,21 @@ PB.finishSession = function (replaced) {
     var s = PB.session;
     PB.session = null;
     if (!s) return;
-    if (PB.heardAll(s.listened, s.lastPos || 0, s.length)) PB.countPlay(s.handle, s.ts);
-    PB.logSession(s, replaced);
+    var full = PB.heardAll(s.listened, s.lastPos || 0, s.length);
+    if (full) PB.countPlay(s.handle, s.ts);
+    PB.logSession(s, replaced, full);
 };
 
-// A play counts when at least half of the track (or 4 minutes) was heard - the
-// same rule Last.fm uses. A skip is logged only when another track replaced this
-// one after at least 3 seconds; stopping, closing foobar2000 or switching the
-// layout is never a skip.
-PB.logSession = function (s, replaced) {
-    if (s.length < 30 || s.listened < 3) return;
-    var played = s.listened >= Math.min(s.length * 0.5, 240);
-    if (!played && !replaced) return;
+// The log the statistics are made of goes by the same rule as the Plays counter: a play is a track
+// heard to its end (full says so). A skip is logged when another track replaced this one before its
+// half (or before four minutes), after at least 3 seconds of a track of half a minute or more;
+// stopping, closing foobar2000 or switching the layout is never a skip. What lies in between - more
+// than half, not the end - is neither, and is not written down.
+// (Until 1.1.3 the log counted a play from the half of the track on; the lines written then stay as they are.)
+PB.logSession = function (s, replaced, full) {
+    var played = !!full;
+    var skipped = !played && replaced && s.length >= 30 && s.listened >= 3 && s.listened < Math.min(s.length * 0.5, 240);
+    if (!played && !skipped) return;
     var line = [s.ts, Math.round(s.listened), Math.round(s.length), played ? 0 : 1].join('\t') + '\t' +
         s.meta.split('\t').map(LZ.clean).join('\t');
     var d = new Date(s.ts * 1000);
@@ -246,11 +244,12 @@ PB.restoreSession = function () {
     if (saved && saved.key) {
         // the track ended while no player bar was there (a change of layout): if it was heard out, it counts
         var extra = !saved.paused ? LZ.clamp(utils.Now() - saved.saved, 0, 5) : 0;
-        if (PB.heardAll(saved.listened + extra, (saved.lastPos || 0) + extra, saved.length)) {
+        var heard = PB.heardAll(saved.listened + extra, (saved.lastPos || 0) + extra, saved.length);
+        if (heard) {
             var cut = saved.key.lastIndexOf('|');
             PB.countPlay(LZ.Queue.handle({ path: saved.key.substr(0, cut), id: saved.key }), saved.ts);
         }
-        PB.logSession({ handle: null, ts: saved.ts, listened: saved.listened, length: saved.length, meta: saved.meta || '' }, false);
+        PB.logSession({ handle: null, ts: saved.ts, listened: saved.listened, length: saved.length, meta: saved.meta || '' }, false, heard);
     }
     if (np) PB.session = PB.newSession(np);
 };
@@ -575,7 +574,7 @@ PB.paintWave = function (gr, x, y, w, h, frac) {
             try {
                 on = utils.LoadSVG(PB.waveSvg(w, h, pts, false)) || null;
                 off = utils.LoadSVG(PB.waveSvg(w, h, pts, true)) || null;
-            } catch (e) {}
+            } catch (e) { LZ.oops(e, 'playerbar#1'); }
         }
         PB.dropWaveImg();
         img = PB.waveImg = { key: key, rev: wv.rev, at: now, pts: pts, on: on, off: off };
@@ -942,7 +941,7 @@ PB.btn = function (gr, id, glyph, x, y, size, on, primary, action, tip) {
     PB.hit.add(id, bx, y, w, size, { click: action, tip: tip });
 };
 
-function on_paint(gr) {
+PB.paint = function (gr) {
     var c = LZ.c, s = LZ.s, w = PB.w, h = PB.h, info = PB.info;
     PB.hit.reset();
     gr.Clear(c.bg);
@@ -1071,6 +1070,10 @@ function on_paint(gr) {
             PB.hit.add('sleep', rx, ry, sw, s(34), { click: function (mx, my) { PB.Sleep.menu(mx, my); }, tip: LZ.t('sleep.tip', st) });
         }
     }
+};
+function on_paint(gr) {
+    PB.paint(gr);
+    LZ.Kbd.ring(gr, PB.hit);        // the keyboard cursor, over everything
 }
 
 // ---------------------------------------------------------------- sleep timer
@@ -1242,7 +1245,10 @@ PB.Sleep = {
         else if (k >= 1 && k <= this.CHOICES.length) this.minutes(this.CHOICES[k - 1]);
         else if (k === 20) {
             var v = LZ.ask(LZ.t('sleep.customPrompt'), LZ.t('sleep.title'), '20');
-            if (v !== null && parseInt(v, 10) > 0) this.minutes(parseInt(v, 10));
+            if (v !== null) {
+                if (LZ.minutesOf(v)) this.minutes(LZ.minutesOf(v));
+                else PB.say(LZ.t('sleep.bad'));
+            }
         } else if (k === 21) {
             if (LZ.cfg.sleepAlbum) this.off(LZ.t('sleep.off'));
             else this.album();
@@ -1327,7 +1333,7 @@ function on_mouse_leave() {
 function on_mouse_wheel(step) {
     var r = PB.hit.find(PB.lastX || 0, PB.lastY || 0);
     if (r && r.id === 'seek' && fb.PlaybackLength > 0) fb.PlaybackTime = LZ.clamp(fb.PlaybackTime + step * 5, 0, fb.PlaybackLength);
-    else fb.Volume = PB.posToVol(LZ.clamp(PB.volToPos(fb.Volume) + step * 0.04, 0, 1));
+    else LZ.volumeStep(step);
 }
 
 function on_mouse_rbtn_up(x, y) {

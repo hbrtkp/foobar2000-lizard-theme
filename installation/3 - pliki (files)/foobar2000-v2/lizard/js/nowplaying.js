@@ -116,21 +116,31 @@ function on_size() {
     LZ.reportSize('row');
 }
 
-NP.genreChip = function (gr, text, x, y) {
+// The genre chip: the first genre and, when the track has more of them, how many more ("+2").
+// It is never wider than max: the name is then cut short with dots, the count stays. Returns
+// the width drawn (0 when there is no room for it at all).
+NP.genreWidth = function (text, more) {
+    var f = LZ.F.monoS;
+    return Math.ceil(LZ.width(text, f)) + (more ? Math.ceil(LZ.width(more, f)) + LZ.s(8) : 0) + LZ.s(26);
+};
+
+NP.genreChip = function (gr, text, more, x, y, max) {
     var c = LZ.c, s = LZ.s, f = LZ.F.monoS;
-    var w = Math.ceil(LZ.width(text, f)) + s(26), h = s(18);
+    var full = NP.genreWidth(text, more), w = Math.min(Math.floor(max), full), h = s(18), mw = more ? Math.ceil(LZ.width(more, f)) + s(8) : 0;
+    if (w < full && w < s(48) + mw) return 0;
     LZ.rrect(gr, x, y, w, h, s(5), c.purpleBg, c.purpleBd);
     LZ.icon(gr, LZ.I.tag, 8, c.purple, x + s(3), y, s(16), h);
-    LZ.text(gr, text, f, c.purple, x + s(18), y, w - s(22), h, 0);
+    LZ.text(gr, text, f, c.purple, x + s(18), y, w - s(22) - mw, h, 0);
+    if (more) LZ.text(gr, more, f, c.purple, x + w - mw - s(6), y, mw + s(2), h, 1);
     return w;
 };
 
-function on_paint(gr) {
+NP.paint = function (gr) {
     var c = LZ.c, s = LZ.s, w = NP.w, h = NP.h, info = NP.info;
     NP.hit.reset();
     gr.Clear(c.bg);
     var pad = s(6), x0 = pad, y0 = pad, cw = w - pad * 2, ch = h - pad * 2;
-    var folded = LZ.cfg.npCollapsed && !NP.overlay();
+    var folded = NP.folded();
     // the same build as the middle panel: a grey frame with a header, and a white card in it
     LZ.rrect(gr, x0, y0, cw, ch, s(8), folded ? c.panel : c.inset, c.border);
     if (folded) {
@@ -199,16 +209,17 @@ function on_paint(gr) {
     LZ.text(gr, alb, LZ.F.body, c.muted, tx, y + s(42), tw, s(18), 0);
     var cy = y + s(66);
     if (info.genre) {
-        var gtxt = info.genre + (info.genres > 1 ? '  +' + (info.genres - 1) : '');
-        var gw = NP.genreChip(gr, gtxt, tx, cy);
-        if (info.genres > 1) NP.hit.add('genre', tx, cy, gw, s(18), { tip: LZ.tf('[%genre%]').EvalWithMetadb(info.handle) });
+        var more = info.genres > 1 ? '+' + (info.genres - 1) : '';
+        var gw = NP.genreChip(gr, info.genre, more, tx, cy, tw);
+        // all of it in a tip when there is more than what is shown: more genres, or a name cut short
+        if (gw && (more || gw < NP.genreWidth(info.genre, more))) NP.hit.add('genre', tx, cy, gw, s(18), { tip: LZ.tf('[%genre%]').EvalWithMetadb(info.handle) });
         cy += s(23);
     }
     var cx = tx;
     // the kind of file; an MP3 also says how it was encoded ("MP3 CBR 320 kbps", "MP3 VBR V0")
     var fmt = info.format || info.codec;
     if (fmt === 'MP3') fmt = LZ.exactFormat({ format: 'MP3', kbps: info.bitrate, profile: info.profile });
-    cx += LZ.chip(gr, fmt, cx, cy, LZ.codecKind(info)) + s(5);
+    cx += LZ.chip(gr, fmt, cx, cy, LZ.codecKind(info), null, false, tw) + s(5);
     var rg = info.rgAlbum || info.rgTrack;
     if (rg) {
         var rgt = 'RG ' + rg.replace(' dB', '');
@@ -257,6 +268,10 @@ function on_paint(gr) {
         NP.hit.within();
         gr.PopLayer();
     }
+};
+function on_paint(gr) {
+    NP.paint(gr);
+    LZ.Kbd.ring(gr, NP.hit);        // the keyboard cursor, over everything
 }
 
 // What is queued, drawn above the tracks that follow in the playlist. Each row
@@ -366,7 +381,6 @@ NP.selDelete = function () {
         for (var k = picked.length - 1; k >= 0; k--) NP.unlove(picked[k], true);
         NP.unloved();
         NP.hit.reset();
-        LZ.notify('data');
     } else {
         return;         // History is not a list to delete from
     }
@@ -422,7 +436,10 @@ NP.paintQueue = function (gr, x, y, w, bottom) {
     LZ.text(gr, label, LZ.F.label, c.greenTx, x, y, w - cw, s(22), 0);
     LZ.rrect(gr, x + w - cw, y + s(1), cw, s(20), s(6), hovC ? c.hover : null, hovC ? c.border : null);
     LZ.text(gr, clear, LZ.F.small, hovC ? c.strong : c.muted, x + w - cw, y + s(1), cw, s(20), 2);
-    NP.hit.add('qclear', x + w - cw, y + s(1), cw, s(20), { click: function () { LZ.Queue.clear(); } });
+    NP.hit.add('qclear', x + w - cw, y + s(1), cw, s(24), { click: function () {
+        // (one track is put back in a moment; a whole queue is asked about first)
+        if (NP.queue.length < 2 || utils.MessageBox(LZ.t('queue.clearConfirm', LZ.num(NP.queue.length)), 'lizard', 4 + 32) === 6) LZ.Queue.clear();
+    } });
     y += s(24);
     // opened as the queue: as many as fit, and the wheel moves through the rest
     var whole = LZ.cfg.side === 'queue', shown = whole ? NP.queue.length : Math.min(NP.queue.length, 6);
@@ -615,6 +632,11 @@ NP.infoRows = function (info) {
     var E = NP.ext(info), t = LZ.t;
     var day = function (v, n) { return v && v !== '?' ? v.substr(0, n) : '-'; };
     var cap = function (v) { return v ? v.charAt(0).toUpperCase() + v.slice(1) : ''; };
+    // a release type the way the rest of lizard writes it ("EP", "DJ-Mix"); any other value as the tag has it, the first with a capital
+    var kind = function (v, i) {
+        var key = LZ.lower(LZ.trim(v));
+        return key === 'ep' ? 'EP' : (key === 'dj-mix' || key === 'djmix' || key === 'dj mix' ? 'DJ-Mix' : (i ? LZ.trim(v) : cap(LZ.trim(v))));
+    };
     // the first release is told only when it is another date than this release's
     var first = E.firstReleased && E.released.indexOf(E.firstReleased) !== 0 && (!E.released || E.firstReleased.indexOf(E.released) !== 0) ? E.firstReleased : '';
     var disc = E.discNo && (parseInt(E.discTotal, 10) > 1 || E.discName) ? E.discNo + (E.discTotal ? '/' + E.discTotal : '') + (E.discName ? '  \u00B7  ' + E.discName : '') : '';
@@ -633,7 +655,7 @@ NP.infoRows = function (info) {
             [t('info.lastPlayed'), day(info.lastPlayed, 16), 'm']]],
         [t('info.sec.release'), [
             [t('info.label'), E.label, ''], [t('info.catno'), E.catno, 'm'], [t('info.barcode'), E.barcode, 'm'], [t('info.country'), E.country, ''],
-            [t('info.released'), E.released, 'm'], [t('info.firstReleased'), first, 'm'], [t('info.status'), cap(E.status), ''], [t('info.type'), cap(E.type.split(/\s*[;,]\s*/).join(', ')), ''],
+            [t('info.released'), E.released, 'm'], [t('info.firstReleased'), first, 'm'], [t('info.status'), cap(E.status), ''], [t('info.type'), E.type.split(/\s*[;,]\s*/).map(kind).filter(function (v) { return !!v; }).join(', '), ''],
             [t('info.medium'), E.medium, ''], [t('info.disc'), disc, '']]],
         [t('info.sec.track'), [
             [t('info.trackNo'), track, 'm'], [t('info.albumArtist'), other, ''], [t('info.genres'), info.genres > 1 ? E.genres : '', ''],
@@ -735,7 +757,7 @@ NP.applySide = function () {
 // "2026-11-27 21:15:03" -> "27 Nov  21:15"
 NP.whenLabel = function (stamp) {
     var m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(stamp);
-    return m ? parseInt(m[3], 10) + ' ' + LZ.monthShort(parseInt(m[2], 10) - 1) + '  ' + m[4] + ':' + m[5] : '';
+    return m ? LZ.dayLabel(parseInt(m[3], 10), parseInt(m[2], 10) - 1) + '  ' + m[4] + ':' + m[5] : '';
 };
 
 NP.paintSide = function (gr, mode, x, y, w, bottom) {
@@ -858,7 +880,6 @@ NP.unlove = function (i, many) {
     NP.unloved();
     NP.selClear();
     NP.hit.reset();
-    LZ.notify('data');
     window.Repaint();
 };
 
@@ -905,8 +926,46 @@ function on_library_items_changed(handles, fromhook) {
 }
 
 // The panel sets its own width: full, or a narrow strip when folded.
+// Folded for lack of room in the middle of the window (LZ.reportRoom) - not a setting. autoOff: the user
+// opened the panel all the same; it is left alone until there is room for it again.
+NP.autoFold = false;
+NP.autoOff = false;
+NP.folded = function () {
+    return (LZ.cfg.npCollapsed || NP.autoFold) && !NP.overlay();
+};
 NP.applyWidth = function () {
-    LZ.setWidth(LZ.s(LZ.cfg.npCollapsed && !NP.overlay() ? LZ.RAIL_W : (LZ.cfg.npWidth || 380)));
+    LZ.setWidth(LZ.s(NP.folded() ? LZ.RAIL_W : (LZ.cfg.npWidth || 380)));
+};
+// (the sidebar comes back first: this panel only when the sidebar is open again - two panels opening on the
+// same news would take the room from each other and fold again)
+NP.navAuto = false;
+NP.roomHold = false;
+NP.brake = new LZ.Brake();
+NP.tell = function () {
+    LZ.notify('npAuto', NP.autoFold ? '1' : (NP.autoOff ? 'x' : '0'));
+};
+NP.room = function (room, need) {
+    var gain = (LZ.cfg.npWidth || 380) - LZ.RAIL_W, was = NP.autoFold, off = NP.autoOff;
+    if (room >= need + gain) NP.autoOff = false;
+    if (LZ.cfg.npCollapsed) NP.autoFold = false;
+    else if (!NP.autoFold && room < need && !NP.autoOff) NP.autoFold = true;
+    else if (NP.autoFold && room >= need + gain && !NP.navAuto && !NP.roomHold) NP.autoFold = false;
+    if (NP.autoFold !== was && !NP.brake.ok()) NP.autoFold = was;
+    if (NP.autoFold !== was || NP.autoOff !== off) NP.tell();
+    if (NP.autoFold === was) return;
+    NP.hit.reset();
+    NP.applyWidth();
+    window.Repaint();
+};
+// asked for by name (Now playing, Queue, History, Loved in the sidebar; the arrow of the strip): shown, room or not
+NP.show = function () {
+    if (!NP.autoFold) return;
+    NP.autoFold = false;
+    NP.autoOff = true;
+    NP.tell();
+    NP.hit.reset();
+    NP.applyWidth();
+    window.Repaint();
 };
 
 // something drawn over the panel (the playlist picker, the list of output devices) opens a folded panel
@@ -946,7 +1005,7 @@ NP.openOutput = function () {
     var list = [];
     try {
         list = JSON.parse(fb.GetOutputDevices());
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'nowplaying#1'); }
     if (NP.pick) NP.closePicker();
     if (NP.about) NP.closeAbout();
     NP.out = { list: list, scroll: 0 };
@@ -1021,6 +1080,7 @@ NP.paintOutput = function (gr, x0, y0, cw, ch) {
 };
 
 NP.fold = function (yes) {
+    if (!yes) NP.show();
     LZ.cfg.npCollapsed = !!yes;
     NP.hit.reset();
     LZ.saveCfg();
@@ -1055,9 +1115,9 @@ NP.finish = function (msg) {
 };
 
 NP.filtered = function () {
-    var p = NP.pick, f = p.filter.toLowerCase();
+    var p = NP.pick, f = LZ.fold(p.filter);
     if (!f) return p.list;
-    return p.list.filter(function (t) { return t.name.toLowerCase().indexOf(f) >= 0; });
+    return p.list.filter(function (t) { return LZ.fold(t.name).indexOf(f) >= 0; });
 };
 
 NP.pickRow = function (gr, t, key, x, y, w, h) {
@@ -1071,7 +1131,7 @@ NP.pickRow = function (gr, t, key, x, y, w, h) {
         LZ.icon(gr, LZ.I.check, 8, c.panel, right - s(19), y, s(18), h);
         right -= s(26);
     }
-    LZ.text(gr, cnt, LZ.F.monoS, c.faint, right - cw, y, cw, h, 1);
+    LZ.text(gr, cnt, LZ.F.monoS, c.muted, right - cw, y, cw, h, 1);
     LZ.text(gr, t.name, LZ.F.body, t.has ? c.greenTx : (hov ? c.strong : c.text), x + s(32), y, right - cw - x - s(38), h, 0);
     NP.hit.add(key, x, y, w, h, {
         click: function () { if (NP.pick) NP.finish(LZ.Pick.toggle(t, NP.pick.handle)); },
@@ -1114,7 +1174,7 @@ NP.paintPicker = function (gr, x0, y0, cw, ch) {
             gr.FillRectangle(tx, y + s(9), s(1.5), fh - s(18), c.green);
         }
     } else {
-        LZ.text(gr, LZ.t(NP.focused ? 'pick.typeNow' : 'pick.typeHint'), LZ.F.body, c.faint, x + s(32), y, w - s(40), fh, 0);
+        LZ.text(gr, LZ.t(NP.focused ? 'pick.typeNow' : 'pick.typeHint'), LZ.F.body, c.muted, x + s(32), y, w - s(40), fh, 0);
     }
     NP.hit.add('pfilter', x, y, w, fh, { click: function () {}, tip: LZ.t('pick.typeHint') });
     y += fh + s(10);
@@ -1247,8 +1307,24 @@ LZ.on('queue', function () {
     window.Repaint();
 });
 
-LZ.on('notify', function (name) {
+LZ.on('notify', function (name, info) {
     if (name === 'sizePing') LZ.reportSize('row');
+    if (name === 'room') {
+        var rm = String(info).split('|');
+        if (+rm[0] > 0) NP.room(+rm[0], +rm[1] || 360);
+    }
+    if (name === 'npShow') NP.show();
+    if (name === 'navAuto' && !!info !== NP.navAuto) {
+        // the sidebar has just changed its width: the room that was reported is no longer true. This panel
+        // waits a moment and asks for the room again before it decides to come back.
+        NP.navAuto = !!info;
+        NP.roomHold = true;
+        window.SetTimeout(function () {
+            NP.roomHold = false;
+            LZ.notify('roomPing');
+        }, 300);
+    }
+    if (name === 'roomPing') NP.tell();
     if (name === 'queue') {
         NP.loadQueue();
         window.Repaint();
@@ -1404,6 +1480,7 @@ LZ.on('config', function () {
 });
 NP.applyWidth();
 NP.applySide();
+LZ.notify('roomPing');
 
 NP.loadQueue();
 NP.refresh();

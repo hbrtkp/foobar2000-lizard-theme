@@ -55,7 +55,7 @@ ST.lookupStep = function () {
             ST.queueRepaint();
         }
         list.Dispose();
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'stats#1'); }
     if (ST.lookups.length) ST.lookupTimer = window.SetTimeout(ST.lookupStep, 40);
 };
 
@@ -147,12 +147,13 @@ ST.vbars = function (gr, x, y, w, h, values, labels, hiIndex, partIndex, yTicks,
     var max = 0, i;
     for (i = 0; i < n; i++) max = Math.max(max, values[i]);
     if (!max) max = 1;
-    var L = yTicks ? s(40) : 0, B = s(20), ih = h - B, bw = (w - L) / n;
+    // the numbers of the axis get the room the longest of them needs ("216,060" is wider than "815")
+    var L = yTicks ? Math.max(s(40), Math.ceil(LZ.width(LZ.num(max), LZ.F.monoS)) + s(14)) : 0, B = s(20), ih = h - B, bw = (w - L) / n;
     if (yTicks) {
         for (var t = 0; t <= 2; t++) {
             var yy = y + ih - ih * t / 2;
             gr.DrawLine(x + L, yy + 0.5, x + w, yy + 0.5, 1, c.borderSoft);
-            LZ.text(gr, LZ.num(max * t / 2), LZ.F.monoS, c.muted, x, yy - s(8), L - s(6), s(16), 1);
+            LZ.text(gr, LZ.num(max * t / 2), LZ.F.monoS, c.muted, x - s(4), yy - s(8), L - s(2), s(16), 1);
         }
     }
     for (i = 0; i < n; i++) {
@@ -238,7 +239,9 @@ ST.paintHeader = function (gr, fx, fy, fw, hh) {
         else if (hov) LZ.rrect(gr, x, y, tw, h, s(7), c.hover, null);
         LZ.icon(gr, tabs[i][2], 10, on ? c.strong : c.muted, x + s(8), y, s(20), h);
         if (bare < 2) LZ.text(gr, tabs[i][1], f, on ? c.strong : c.muted, x + s(30), y, tw - s(34) - (dot ? s(14) : 0), h, 0);
-        if (dot) LZ.dot(gr, x + tw - s(15), y + h / 2, s(3.5), dot);
+        // a problem is a full dot, an import that runs a ring: told by the shape, not by the colour alone
+        if (dot && srcError) LZ.dot(gr, x + tw - s(15), y + h / 2, s(3.5), dot);
+        else if (dot) gr.DrawEllipse(x + tw - s(15), y + h / 2, s(3.5), s(3.5), Math.max(1, s(1.5)), dot);
         ST.hit.add('tab' + i, x, y, tw, h, { click: (function (k) { return function () { ST.tab = k; ST.scroll = 0; window.Repaint(); }; })(tabs[i][0]),
             tip: dot && srcError ? srcError : (bare >= 2 ? tabs[i][1] : '') });
         x += tw + s(4);
@@ -412,8 +415,8 @@ ST.paintOverview = function (gr, x, y, w) {
                 var ry = cy + hd + s(8) + r * rh, it = rows[r];
                 LZ.text(gr, String(it.year), LZ.font(13, 700, 'mono'), r === 0 ? c.green : c.strong, cx + s(16), ry, s(56), rh, 0);
                 LZ.text(gr, it.artist, LZ.F.body, c.strong, cx + s(76), ry + s(3), cw2 - s(170), s(18), 0);
-                LZ.text(gr, LZ.t('st.onThisDayRow', it.artistPlays), LZ.F.small, c.muted, cx + s(76), ry + s(20), cw2 - s(170), s(16), 0);
-                LZ.text(gr, LZ.t('st.plays', LZ.num(it.plays)), LZ.F.mono, c.muted, cx + cw2 - s(96), ry, s(82), rh, 1);
+                LZ.text(gr, LZ.tn('st.onThisDayRow', it.artistPlays), LZ.F.small, c.muted, cx + s(76), ry + s(20), cw2 - s(170), s(16), 0);
+                LZ.text(gr, LZ.tn('st.plays', it.plays), LZ.F.mono, c.muted, cx + cw2 - s(96), ry, s(82), rh, 1);
             }
         }
     ]);
@@ -497,12 +500,18 @@ ST.discoveriesCard = function (gr, x, y, w, h, m) {
     }
 };
 
+// How long ago, for what is fresh ("7 min ago"); '' after a day and a half, when the date says it all.
 ST.ago = function (ts) {
     var d = utils.Now() - ts;
     if (d < 90) return LZ.t('time.now');
     if (d < 5400) return LZ.t('time.min', Math.round(d / 60));
     if (d < 129600) return LZ.t('time.hours', Math.round(d / 3600));
-    return LZ.dateLabel(ts);
+    return '';
+};
+// "Dec 24, 2026 - 7 min ago" (with a middle dot), later the date alone
+ST.when = function (ts) {
+    var ago = ST.ago(ts);
+    return LZ.dateLabel(ts) + (ago ? '  \u00B7  ' + ago : '');
 };
 
 // ---------------------------------------------------------------- year in review
@@ -520,8 +529,8 @@ ST.paintYear = function (gr, x, y, w) {
     gr.FillRectangle(x + 1, y + 1, Math.round(w * 0.5), hh - 2,
         JSON.stringify({ Start: [0, 0], End: [Math.round(w * 0.5), 0], Stops: [[0, LZ.mix(c.panel, c.green, 0.13)], [1, c.panel]] }));
     LZ.text(gr, LZ.t('st.yourYear', ST.year), LZ.font(34, 600), c.strong, x + s(26), y + s(20), w - s(300), s(46), 0);
-    var range = ST.year === now.getFullYear() ? LZ.t('st.rangeTo', LZ.dateLabel(utils.Now())) : String(ST.year);
-    var sub = range + '   /   ' + LZ.t('st.subline', LZ.num(m.count), LZ.num(m.artistCount), LZ.num(m.trackCount));
+    var range = ST.year === now.getFullYear() ? LZ.t('st.rangeTo', LZ.dateLabel(utils.Now()), LZ.dayLabel(1, 0)) : String(ST.year);
+    var sub = range + '   /   ' + [LZ.tn('st.sub.plays', m.count), LZ.tn('st.sub.artists', m.artistCount), LZ.tn('st.sub.tracks', m.trackCount)].join(' / ');
     LZ.text(gr, sub, LZ.F.nav, c.muted, x + s(26), y + s(66), w - s(320), s(22), 0);
     ST.button(gr, 'copy', LZ.t('st.copySummary'), LZ.I.copy, x + s(26), y + s(100), true, function () {
         utils.SetClipboardText(ST.summary(m));
@@ -549,7 +558,7 @@ ST.paintYear = function (gr, x, y, w) {
         else LZ.cover(gr, img, x + s(16), y + hdr + s(16), cs, cs);
         var tx = x + s(16) + cs + s(14), tw = aw - cs - s(46);
         LZ.para(gr, name, LZ.font(19, 500), c.strong, tx, y + hdr + s(18), tw, s(52));
-        LZ.text(gr, LZ.t('st.plays', LZ.num(top[1])), LZ.F.mono, c.muted, tx, y + hdr + s(74), tw, s(18), 0);
+        LZ.text(gr, LZ.tn('st.plays', top[1]), LZ.F.mono, c.muted, tx, y + hdr + s(74), tw, s(18), 0);
     }
     var bx = x + aw + gap, bw = w - aw - gap;
     hdr = ST.cardWithHeader(gr, bx, y, bw, rowH, LZ.t('st.topAlbums'));
@@ -564,7 +573,7 @@ ST.paintYear = function (gr, x, y, w) {
         LZ.chip(gr, '#' + (i + 1), ax + s(6), ay + s(6), i === 0 ? 'g' : 'n', LZ.F.monoS);
         LZ.text(gr, nm[0], LZ.F.small, c.strong, ax, ay + cov + s(6), slot - s(10), s(17), 0);
         LZ.text(gr, nm[1], LZ.F.small, c.muted, ax, ay + cov + s(22), slot - s(10), s(16), 0);
-        LZ.text(gr, LZ.t('st.plays', LZ.num(al[1])), LZ.F.monoS, c.muted, ax, ay + cov + s(37), slot - s(10), s(15), 0);
+        LZ.text(gr, LZ.tn('st.plays', al[1]), LZ.F.monoS, c.muted, ax, ay + cov + s(37), slot - s(10), s(15), 0);
     }
     y += rowH + gap;
 
@@ -580,7 +589,7 @@ ST.paintYear = function (gr, x, y, w) {
         var barX = x + cw3 - s(104);
         LZ.rrect(gr, barX, ty + s(16), s(60), s(4), s(2), c.track, null);
         LZ.rrect(gr, barX, ty + s(16), Math.max(s(3), s(60) * tr[1] / tmax), s(4), s(2), i === 0 ? c.green : c.blue, null);
-        LZ.text(gr, LZ.num(tr[1]), LZ.F.mono, c.muted, x + cw3 - s(40), ty, s(28), s(36), 1);
+        LZ.text(gr, LZ.num(tr[1]), LZ.F.mono, c.muted, x + cw3 - s(64), ty, s(52), s(36), 1);
     }
     var mx = x + cw3 + gap;
     hdr = ST.cardWithHeader(gr, mx, y, cw3, r2, LZ.t(SD.source === 'lastfm' ? 'st.scrobblesPerMonth' : 'st.playsPerMonth'));
@@ -634,8 +643,8 @@ ST.facts = function (m) {
         [fav, LZ.t('fact.favHour'), m.peak ? LZ.t('fact.peakDay', LZ.weekday(m.peak[0])) : ''],
         [LZ.num(m.days), LZ.t('fact.days'), LZ.t('fact.ofYear')],
         [lib ? Math.round(100 * lib.lossless / Math.max(1, lib.tracks)) + '%' : '-', LZ.t('fact.lossless'), LZ.t('fact.inLibrary')],
-        [LZ.num(m.newAlbums), LZ.t('fact.newAlbums'), LZ.t('fact.albumsPlayed', LZ.num(m.albumsPlayed))],
-        [LZ.num(m.newArtists), LZ.t('fact.newArtists'), LZ.t('fact.artistsPlayed', LZ.num(m.artistCount))]
+        [LZ.num(m.newAlbums), LZ.t('fact.newAlbums'), LZ.tn('fact.albumsPlayed', m.albumsPlayed)],
+        [LZ.num(m.newArtists), LZ.t('fact.newArtists'), LZ.tn('fact.artistsPlayed', m.artistCount)]
     ];
 };
 
@@ -663,6 +672,17 @@ ST.summary = function (m) {
 
 // ---------------------------------------------------------------- library health
 
+// Albums and artists are counted in two places: by the library browser (an album is a folder, an artist the
+// artist of an album - what its views list and the sidebar shows) and by the scan of the statistics (by the
+// tags of the tracks). One name must not show two numbers: when the browser has counted this library, its
+// numbers are the ones shown here too; the scan's own are used only until then. (The sidebar chooses the
+// same way - NAV.loadLibCache.)
+ST.counts = undefined;
+ST.sameCounts = function (lib) {
+    if (ST.counts === undefined) ST.counts = LZ.fits(LZ.readJSON(LZ.dataDir + 'libcounts.json', null), { tracks: 'n', albums: 'n', artists: 'n' }) ? LZ.readJSON(LZ.dataDir + 'libcounts.json', null) : null;
+    var cnt = ST.counts;
+    return cnt && Math.abs(cnt.tracks - lib.tracks) <= Math.max(50, Math.max(cnt.tracks, lib.tracks) * 0.02) ? cnt : null;
+};
 ST.paintHealth = function (gr, x, y, w) {
     var c = LZ.c, s = LZ.s, gap = s(12), y0 = y, lib = SD.lib, i;
     if (!lib) {
@@ -670,10 +690,11 @@ ST.paintHealth = function (gr, x, y, w) {
         if (!SD.scan.running) ST.button(gr, 'scan', LZ.t('st.scanNow'), LZ.I.refresh, x + s(24), y + eh - s(48), true, SD.startScan);
         return eh;
     }
+    var same = ST.sameCounts(lib);
     y += ST.statStrip(gr, x, y, w, [
         { v: LZ.num(lib.tracks), l: LZ.t('h.tracks', Math.round(100 * lib.lossless / Math.max(1, lib.tracks))), prog: lib.lossless / Math.max(1, lib.tracks) },
-        { v: LZ.num(lib.albums), l: LZ.t('h.albums') },
-        { v: LZ.num(lib.artists), l: LZ.t('h.artists') },
+        { v: LZ.num(same ? same.albums : lib.albums), l: LZ.t('h.albums') },
+        { v: LZ.num(same ? same.artists : lib.artists), l: LZ.t('h.artists') },
         { v: LZ.num(Math.round(lib.seconds / 86400)) + ' ' + LZ.t(Math.round(lib.seconds / 86400) === 1 ? 'h.dayShort' : 'h.daysShort'), l: LZ.t('h.duration') },
         { v: utils.FormatFileSize(lib.size), l: LZ.t('h.size') }
     ]) + gap;
@@ -903,7 +924,7 @@ ST.lbCard = function (gr, x, y, cw, h) {
     var ry = ST.rows(gr, [
         [LZ.t('lastfm.user'), cfg.user || LZ.t('lastfm.notSet')],
         [LZ.t('lastfm.autoSyncLabel'), cfg.autoSync ? LZ.t('yes') : LZ.t('no')],
-        [LZ.t('lastfm.lastSync'), st.lastSync ? LZ.dateLabel(st.lastSync) + ' ' + ST.ago(st.lastSync) : '-']
+        [LZ.t('lastfm.lastSync'), st.lastSync ? ST.when(st.lastSync) : '-']
     ], x, y + hdr + s(14), cw);
     var bx = x + s(18), by = ry + s(12);
     ST.buttonRow(gr, bx, by, cw - s(36), [
@@ -926,7 +947,7 @@ ST.lbCard = function (gr, x, y, cw, h) {
         line = LZ.t('lb.importing', st.job.page, LZ.num(st.job.got));
         kind = 'b';
     } else if (st.lastSync && !B.error) {
-        line = LZ.t('lb.last', LZ.num(st.added || 0));
+        line = LZ.tn('lb.last', st.added || 0);
     }
     ST.statusLine(gr, line, kind, x, by + s(40), cw);
 };
@@ -956,7 +977,7 @@ ST.histCard = function (gr, x, y, cw, h2) {
     ST.rows(gr, [
         [LZ.t('lastfm.scrobbles'), LZ.num(st.count || 0)],
         [LZ.t('lastfm.since'), all.since && SD.source === 'lastfm' ? LZ.dateLabel(all.since) : '-'],
-        [LZ.t('lastfm.lastSync'), st.lastSync ? LZ.dateLabel(st.lastSync) + ' ' + ST.ago(st.lastSync) : '-'],
+        [LZ.t('lastfm.lastSync'), st.lastSync ? ST.when(st.lastSync) : '-'],
         [LZ.t('lastfm.folder'), LZ.dataDir + 'lastfm\\']
     ], x, y + hdr + s(12), cw, 3);
 };
@@ -987,13 +1008,15 @@ ST.setting = function (id) {
 
 // ---------------------------------------------------------------- paint
 
+ST.ROOM = 400;              // points the header of the statistics needs
 function on_size() {
     ST.w = window.Width;
     ST.h = window.Height;
     LZ.reportSize('row');
+    LZ.reportRoom(ST.ROOM);
 }
 
-function on_paint(gr) {
+ST.paint = function (gr) {
     var c = LZ.c, s = LZ.s;
     ST.hit.reset();
     for (var lk in ST.lists) if (LZ.has(ST.lists, lk)) ST.lists[lk].live = false;
@@ -1030,11 +1053,15 @@ function on_paint(gr) {
         var aw = Math.min(s(440), fw - s(24)), ah = Math.min(LZ.About.height(), fh - s(24));
         var ax = fx + Math.round((fw - aw) / 2), ay = fy + Math.round((fh - ah) / 2);
         ST.hit.add('about', 0, 0, ST.w, ST.h, { click: ST.closeAbout });
-        LZ.rrect(gr, ax + s(2), ay + s(4), aw, ah, s(10), LZ.mix(c.bg, LZ.hex('#000000'), 0.14), null);
+        LZ.rrect(gr, ax + s(2), ay + s(4), aw, ah, s(10), c.shadow, null);
         LZ.rrect(gr, ax, ay, aw, ah, s(8), c.inset, c.border);
         ST.hit.add('aboutcard', ax, ay, aw, ah, { click: function () {} });
         LZ.About.paint(gr, ST.hit, ax, ay, aw, ah, ST.closeAbout);
     }
+};
+function on_paint(gr) {
+    ST.paint(gr);
+    LZ.Kbd.ring(gr, ST.hit);        // the keyboard cursor, over everything
 }
 
 ST.about = false;
@@ -1137,6 +1164,12 @@ LZ.on('data', ST.queueRepaint);
 LZ.on('art', ST.queueRepaint);
 LZ.on('notify', function (name, info) {
     if (name === 'sizePing') LZ.reportSize('row');
+    if (name === 'roomPing') LZ.reportRoom(ST.ROOM);
+    if (name === 'library') {
+        // the browser has counted the library again
+        ST.counts = undefined;
+        ST.queueRepaint();
+    }
     if (name === 'play') {
         // the player bar logged a play or a skip: add that one line
         SD.addLocal(info);

@@ -6,7 +6,9 @@ Motyw dla **foobar2000** z **Columns UI** i **JScript Panel 3**: biblioteka i pl
 
 ![Albumy w jasnym trybie](screenshots/01-albums-light.jpg)
 
-> Zrzuty ekranu pokazują motyw z wymyśloną, przykładową kolekcją.
+![Strona albumu w ciemnym trybie](screenshots/02-now-playing-dark.jpg)
+
+> Zrzuty ekranu lizard 1.1.4 w foobar2000. Więcej obrazów jest w [opisie po angielsku](README.md) i w instrukcji.
 
 ## Co potrafi
 
@@ -52,6 +54,9 @@ Zamknij foobar2000 i skopiuj nowy folder `lizard` na stary. Foldery `lizard\data
 
 - Pierwsze otwarcie biblioteki czyta każdy utwór raz i zapisuje listę albumów; kolejne są natychmiastowe. Tak samo działają okładki i obrazy utworów.
 - Wszystko, co motyw zapisuje, jest w `lizard\data` (i `lizard\backup`) w folderze profilu.
+- Okno: z otwartym panelem bocznym i prawym panelem biblioteka potrzebuje około 1024 punktów szerokości (1280 px przy skali Windows 125%, 1536 px przy 150%, 2048 px przy 200%). W węższym oknie prawy panel zwija się sam, potem panel boczny staje się paskiem ikon; najmniejsza użyteczna szerokość to około 480 punktów.
+- Klawiatura sięga tam, gdzie mysz: Tab i Shift+Tab przesuwają ramkę po tym, co w panelu da się kliknąć, Enter klika.
+- Ręczna konfiguracja widoku playlisty Columns UI? Wszystkie wartości są w `lizard\columns-ui\playlist-view.txt`.
 - Stara lista z kolumnami nadal istnieje: prawy przycisk na playliście → „Otwórz w widoku listy”. Rysuje ją Columns UI, więc jej paska przewijania i nagłówków kolumn nie da się ostylować.
 - Odczyt historii scrobbli z Last.fm wymaga klucza API, którego właściciel ma Last.fm Pro; eksport do pliku albo ListenBrainz działają bez klucza.
 

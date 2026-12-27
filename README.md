@@ -8,7 +8,7 @@ A theme for **foobar2000** with **Columns UI** and **JScript Panel 3**: the libr
 
 ![The album page in dark mode](screenshots/02-now-playing-dark.jpg)
 
-> The screenshots show the theme with an invented sample collection.
+> Screenshots of lizard 1.1.4 in foobar2000; the picture of the search is an illustration with a sample collection.
 
 ## What it does
 
@@ -29,9 +29,11 @@ A theme for **foobar2000** with **Columns UI** and **JScript Panel 3**: the libr
 | | |
 |---|---|
 | ![A playlist as cards](screenshots/03-playlist-cards-light.jpg) | ![Most played](screenshots/05-most-played-light.jpg) |
-| ![Search](screenshots/10-search-light.jpg) | ![Artists](screenshots/12-artists-light.jpg) |
-| ![Statistics](screenshots/06-statistics-light.jpg) | ![Year in review](screenshots/07-year-in-review-dark.jpg) |
-| ![Releases](screenshots/04-releases-dark.jpg) | ![Sources of listening history](screenshots/08-sources-light.jpg) |
+| ![Artists](screenshots/12-artists-light.jpg) | ![Labels](screenshots/13-labels-light.jpg) |
+| ![Genres](screenshots/14-genres-light.jpg) | ![Releases](screenshots/04-releases-light.jpg) |
+| ![Recently added](screenshots/16-recently-added-light.jpg) | ![Artists in dark mode](screenshots/15-artists-dark.jpg) |
+| ![Statistics](screenshots/06-statistics-light.jpg) | ![Year in review](screenshots/07-year-in-review-light.jpg) |
+| ![Sources of listening history](screenshots/08-sources-light.jpg) | ![Search](screenshots/10-search-light.jpg) |
 
 ![Right panel](screenshots/09-right-panel.jpg)
 
@@ -65,6 +67,9 @@ Close foobar2000 and copy the new `lizard` folder over the old one. The folders 
 
 - The first opening of the library reads every track once and keeps the list of albums; later openings are immediate. Covers and track pictures are cached the same way.
 - Everything the theme writes is in `lizard\data` (and `lizard\backup`) in the profile folder.
+- The window: with the sidebar and the right panel open the library needs about 1024 points of width (1280 px at a Windows scale of 125 %, 1536 px at 150 %, 2048 px at 200 %). In a narrower window the right panel folds by itself, then the sidebar becomes its rail of icons; about 480 points is the least that is of use.
+- The keyboard reaches what the mouse reaches: Tab and Shift+Tab move a frame over what can be clicked in a panel, Enter clicks it.
+- Setting up the Columns UI playlist view by hand? Every value is in `lizard\columns-ui\playlist-view.txt`.
 - The old list with columns is still there: right-click a playlist → "Open in the list view". It is drawn by Columns UI, so its scrollbar and column headers cannot be themed.
 - Reading the scrobble history from Last.fm needs an API key whose owner has Last.fm Pro; a file export or ListenBrainz works without a key.
 - Release types are read from `RELEASETYPE` / MusicBrainz tags; the tables are at the top of the "release types" section of `lizard\js\core.js`.

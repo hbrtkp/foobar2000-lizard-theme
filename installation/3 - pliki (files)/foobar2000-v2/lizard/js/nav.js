@@ -35,7 +35,7 @@ NAV.side = function (mode) {
     // (About lizard is shown by that panel: whoever asks for one of its lists, or for Now playing, has done with it)
     var overList = NAV.aboutOpen;
     LZ.notify('aboutClose');
-    if (mode && LZ.cfg.side === mode && !LZ.cfg.npCollapsed && !NAV.stats) {
+    if (mode && LZ.cfg.side === mode && !LZ.cfg.npCollapsed && !NAV.npAuto && !NAV.stats) {
         // (About lay over that very list: the click brings the list back, it does not fold the panel)
         if (overList) {
             window.Repaint();
@@ -47,6 +47,7 @@ NAV.side = function (mode) {
     LZ.cfg.side = mode;
     LZ.cfg.place = mode ? 'side' : 'lib';       // the list that was just opened is where you are (shuffle goes by it)
     if (mode) LZ.cfg.npCollapsed = false;
+    if (mode) LZ.notify('npShow');          // (also when the panel had folded itself for lack of room)
     LZ.saveCfg();
     // the statistics have no such panel: go to where there is one
     if (mode && NAV.stats) LZ.switchLayout(LZ.hasLibraryLayout() ? LZ.cfg.layoutLibrary : LZ.cfg.layoutMain);
@@ -66,7 +67,9 @@ NAV.nowPlaying = function (fold) {
     var ap = plman.ActivePlaylist, here = !LZ.cfg.side && !over && (NAV.lib ? LZ.cfg.lib.view === 'playing' : (!NAV.away && ap >= 0 && ap === plman.PlayingPlaylist));
     LZ.cfg.side = '';
     LZ.cfg.place = 'lib';
-    LZ.cfg.npCollapsed = fold === true ? true : (here ? !LZ.cfg.npCollapsed : false);
+    // (a panel that folded itself for lack of room counts as folded: the click slides it out)
+    LZ.cfg.npCollapsed = fold === true ? true : (here && !NAV.npAuto ? !LZ.cfg.npCollapsed : false);
+    if (!LZ.cfg.npCollapsed) LZ.notify('npShow');
     // with the library browser installed, "Now playing" is the page of the playing album
     if (LZ.hasLibraryLayout()) {
         LZ.showLibrary('playing');
@@ -151,7 +154,7 @@ NAV.viewActive = function (key, browsing) {
 // A new playlist is named right in the list (inline field). Autoplaylists
 // (name + query) and the collapsed sidebar still use the Windows input box.
 NAV.newPlaylist = function (auto) {
-    if (!auto && !LZ.cfg.navCollapsed && NAV.w >= LZ.s(120)) {
+    if (!auto && !NAV.collapsed() && NAV.w >= LZ.s(120)) {
         NAV.edit = { idx: -1 };
         LZ.Input.start('', function (name) {
             NAV.edit = null;
@@ -184,7 +187,7 @@ NAV.newPlaylist = function (auto) {
 
 NAV.rename = function (idx) {
     var name = plman.GetPlaylistName(idx);
-    if (LZ.cfg.navCollapsed || NAV.w < LZ.s(120)) {
+    if (NAV.collapsed() || NAV.w < LZ.s(120)) {
         var nn = LZ.ask(LZ.t('pl.renamePrompt'), 'lizard', name);
         if (nn && LZ.trim(nn) && LZ.trim(nn) !== name) plman.RenamePlaylist(idx, LZ.trim(nn));
         return;
@@ -361,11 +364,63 @@ NAV.item = function (gr, key, icon, label, x, y, w, active, badges, onClick) {
 
 // ---------------------------------------------------------------- collapsing
 
+// The rail of icons: chosen in the settings, or taken for now because the middle of the window has too
+// little room (LZ.reportRoom). The panel on the right goes first; the sidebar follows only when the middle
+// is still too narrow a moment later. autoOff: the user opened the sidebar all the same.
+NAV.auto = false;
+NAV.autoOff = false;
+NAV.npAuto = false;         // the panel on the right has folded itself for lack of room
+NAV.roomTimer = 0;
+NAV.lastRoom = [0, 0];
+NAV.collapsed = function () {
+    return LZ.cfg.navCollapsed || NAV.auto;
+};
 NAV.applyWidth = function () {
-    LZ.setWidth(LZ.cfg.navCollapsed ? LZ.s(LZ.RAIL_W) : LZ.s(LZ.cfg.navWidth));
+    LZ.setWidth(NAV.collapsed() ? LZ.s(LZ.RAIL_W) : LZ.s(LZ.cfg.navWidth));
+};
+NAV.brake = new LZ.Brake();
+NAV.npThere = false;        // a panel on the right exists in this layout (it says so)
+NAV.npState = '0';          // '1' it folded itself, 'x' the user keeps it open, '0' open and ready to fold
+NAV.setAuto = function (yes) {
+    NAV.auto = yes;
+    LZ.notify('navAuto', yes ? '1' : '');
+    NAV.applyWidth();
+    window.Repaint();
+};
+NAV.room = function (room, need) {
+    var gain = LZ.cfg.navWidth - LZ.RAIL_W;
+    NAV.lastRoom = [room, need];
+    if (room >= need + gain) NAV.autoOff = false;
+    if (LZ.cfg.navCollapsed) {
+        if (NAV.auto) NAV.setAuto(false);
+        return;
+    }
+    if (NAV.auto && room >= need + gain) {
+        if (NAV.brake.ok()) NAV.setAuto(false);
+        return;
+    }
+    if (NAV.auto || room >= need || NAV.autoOff || NAV.roomTimer) return;
+    var tries = 0;
+    var later = function () {
+        NAV.roomTimer = 0;
+        if (NAV.auto || LZ.cfg.navCollapsed || NAV.autoOff || NAV.lastRoom[0] >= NAV.lastRoom[1]) return;
+        // the panel on the right has not had its turn yet: once more, then without it
+        if (NAV.npThere && NAV.npState === '0' && !LZ.cfg.npCollapsed && tries++ < 2) {
+            NAV.roomTimer = window.SetTimeout(later, 400);
+            return;
+        }
+        if (NAV.brake.ok()) NAV.setAuto(true);
+    };
+    NAV.roomTimer = window.SetTimeout(later, 400);
 };
 
 NAV.toggle = function () {
+    if (NAV.auto) {
+        // the rail was taken for lack of room: the arrow opens the sidebar all the same
+        NAV.autoOff = true;
+        NAV.setAuto(false);
+        return;
+    }
     LZ.cfg.navCollapsed = !LZ.cfg.navCollapsed;
     LZ.saveCfg();
     NAV.applyWidth();
@@ -461,11 +516,11 @@ function on_size() {
     LZ.reportSize('row');
 }
 
-function on_paint(gr) {
+NAV.paint = function (gr) {
     var c = LZ.c, s = LZ.s, w = NAV.w, h = NAV.h;
     NAV.hit.reset();
     gr.Clear(c.bg);
-    if (LZ.cfg.navCollapsed || w < s(120)) {
+    if (NAV.collapsed() || w < s(120)) {
         NAV.paintRail(gr);
         return;
     }
@@ -580,7 +635,7 @@ function on_paint(gr) {
             gr.FillRectangle(ex + s(8), eb - s(8), s(2), s(8), c.green);
             rightX -= s(18);
         }
-        LZ.text(gr, cnt, LZ.F.monoS, c.faint, x + iw - s(8) - cw, ry, cw, NAV.rowH, 1);
+        LZ.text(gr, cnt, LZ.F.monoS, c.muted, x + iw - s(8) - cw, ry, cw, NAV.rowH, 1);
         LZ.text(gr, plman.GetPlaylistName(idx), LZ.F.body, col, x + s(42), ry, rightX - x - s(46), NAV.rowH, 0);
         // only the visible part of a row reacts to the mouse
         var hitTop = Math.max(ry, NAV.listTop), hitBottom = Math.min(ry + NAV.rowH, NAV.listTop + NAV.listH);
@@ -621,6 +676,10 @@ function on_paint(gr) {
     y += NAV.item(gr, 'stats', 'chart', LZ.t('nav.statistics'), x, y, iw, NAV.stats, null, function () {
         if (!NAV.stats) LZ.switchLayout(LZ.cfg.layoutStats);
     });
+};
+function on_paint(gr) {
+    NAV.paint(gr);
+    LZ.Kbd.ring(gr, NAV.hit);        // the keyboard cursor, over everything
 }
 
 // ---------------------------------------------------------------- mouse
@@ -657,7 +716,7 @@ NAV.dragDrop = function () {
 
 function on_mouse_lbtn_down(x, y) {
     NAV.drag = null;
-    if (LZ.Input.on || LZ.cfg.navCollapsed) return;
+    if (LZ.Input.on || NAV.collapsed()) return;
     var r = NAV.hit.find(x, y);
     if (r && r.playlist !== undefined) NAV.drag = { idx: r.playlist, y0: y, on: false, to: -1 };
 }
@@ -712,7 +771,7 @@ function on_mouse_rbtn_up(x, y) {
 function on_mouse_wheel(step) {
     // the list of playlists scrolls under the pointer; in a low window the wheel moves the whole sidebar
     // when the pointer is elsewhere, or when the list has nothing to scroll
-    if (LZ.cfg.navCollapsed || NAV.w < LZ.s(120)) {
+    if (NAV.collapsed() || NAV.w < LZ.s(120)) {
         // the icons of the collapsed sidebar, when the panel is too low for all of them
         if (NAV.railMax > 0) {
             NAV.railScroll = LZ.clamp((NAV.railScroll || 0) - step * LZ.s(40), 0, NAV.railMax);
@@ -722,7 +781,7 @@ function on_mouse_wheel(step) {
     }
     var listMax = Math.max(0, NAV.userPlaylists().length * NAV.rowH - NAV.listH);
     var overList = NAV.wheelY >= NAV.listTop && NAV.wheelY <= NAV.listTop + NAV.listH;
-    if (NAV.navMax > 0 && !LZ.cfg.navCollapsed && !(overList && listMax > 0)) NAV.navScroll = LZ.clamp(NAV.navScroll - step * NAV.rowH * 2, 0, NAV.navMax);
+    if (NAV.navMax > 0 && !NAV.collapsed() && !(overList && listMax > 0)) NAV.navScroll = LZ.clamp(NAV.navScroll - step * NAV.rowH * 2, 0, NAV.navMax);
     else NAV.scroll -= step * NAV.rowH * 3;
     window.Repaint();
 }
@@ -798,6 +857,16 @@ LZ.on('queue', function () {
 NAV.aboutOpen = false;        // About lizard is shown by the panel on the right
 LZ.on('notify', function (name, info) {
     if (name === 'aboutState') NAV.aboutOpen = !!info;
+    if (name === 'npAuto') {
+        NAV.npThere = true;
+        NAV.npState = String(info);
+        NAV.npAuto = info === '1';
+    }
+    if (name === 'roomPing' && NAV.auto) LZ.notify('navAuto', '1');
+    if (name === 'room') {
+        var rm = String(info).split('|');
+        if (+rm[0] > 0) NAV.room(+rm[0], +rm[1] || 360);
+    }
     if (name === 'sizePing') LZ.reportSize('row');
     if (name === 'queue') {
         NAV.loadQueue();
@@ -837,4 +906,5 @@ window.SetTimeout(function () {
 NAV.loadQueue();
 NAV.whereAmI();
 NAV.applyWidth();
+LZ.notify('roomPing');
 LZ.dropKeptView();

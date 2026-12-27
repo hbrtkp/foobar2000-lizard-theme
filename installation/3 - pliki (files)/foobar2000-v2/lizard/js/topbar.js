@@ -134,17 +134,9 @@ TB.words = function (text) {
 
 // ---------------------------------------------------------------- what matches, and how well
 
-// Letters with marks are found by their plain letter ("bjork" finds Bjork with dots).
-TB.FOLD = {};
-(function () {
-    var groups = ['a\u00E0\u00E1\u00E2\u00E3\u00E4\u00E5\u0105\u0101', 'c\u00E7\u0107\u010D', 'd\u010F\u0111', 'e\u00E8\u00E9\u00EA\u00EB\u0119\u011B\u0113', 'g\u011F', 'i\u00EC\u00ED\u00EE\u00EF\u012B\u0131', 'l\u0142\u013E', 'n\u00F1\u0144\u0148', 'o\u00F2\u00F3\u00F4\u00F5\u00F6\u00F8\u0151\u014D', 'r\u0159', 's\u015B\u0161\u015F\u00DF', 't\u0165\u0163', 'u\u00F9\u00FA\u00FB\u00FC\u016F\u0171\u016B', 'y\u00FD\u00FF', 'z\u017A\u017C\u017E'];
-    for (var g = 0; g < groups.length; g++) for (var k = 1; k < groups[g].length; k++) TB.FOLD[groups[g].charAt(k)] = groups[g].charAt(0);
-})();
-
 // A name as it is compared: small letters, no marks, words separated by one space.
 TB.norm = function (text) {
-    var s = LZ.lower(text === undefined || text === null ? '' : text);
-    if (/[^\x00-\x7F]/.test(s)) s = s.replace(/[^\x00-\x7F]/g, function (ch) { return TB.FOLD[ch] || ch; });
+    var s = LZ.fold(text === undefined || text === null ? '' : text);
     return LZ.trim(s.replace(/[\s\-_.,;:!?()\[\]{}\/\\&+'"*#@~`^=<>|%$]+/g, ' '));
 };
 
@@ -276,7 +268,7 @@ TB.names = function (fields, pattern, raw, words, phrase, limit) {
     var list = null, seen = LZ.dict(), all = [];
     try {
         list = fb.GetLibraryItems(conds.join(' OR '));
-    } catch (e) {}
+    } catch (e) { LZ.oops(e, 'topbar#1'); }
     if (!list) return all;
     var part = list.Take(6000);
     list.Dispose();
@@ -309,7 +301,7 @@ TB.searchTracks = function (S, words, phrase, wantAlbums) {
         var list = null;
         try {
             list = fb.GetLibraryItems(query);
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'topbar#2'); }
         if (!list) return;
         if (list.Count > 4000) cut = true;
         var part = list.Take(4000);
@@ -383,6 +375,15 @@ TB.runSearch = function () {
             S.genres = TB.names(['genre'], '$meta_sep(genre,\t)', raw, words, phrase, TB.RESULTS);
         }
         TB.searchTracks(S, words, phrase, !lib);
+    } else if (phrase.length === 1 && raw.length && fb.IsLibraryEnabled()) {
+        // one character finds only what is called exactly that (an artist "M", an album "X"): no list of everything
+        TB.loadIndex();
+        if (TB.index) {
+            var exact = function (e) { return e.n === phrase ? 6 : 0; };
+            S.artists = TB.rank(TB.index.artists, exact, TB.byCount, TB.RESULTS);
+            S.genres = TB.rank(TB.index.genres, exact, TB.byCount, TB.RESULTS);
+            S.albums = TB.rank(TB.index.albums, exact, function (a, b) { return a.both < b.both ? -1 : (a.both > b.both ? 1 : 0); }, TB.RESULTS);
+        }
     }
     S.sel = 0;
     S.first = 0;
@@ -450,14 +451,14 @@ TB.buildItems = function () {
         n = Math.min(S.artists.length, limit(2));
         items.push({ label: head(LZ.t('nav.artists'), n, S.artists.total || S.artists.length, false) });
         for (i = 0; i < n; i++) {
-            items.push({ kind: 'artist', icon: 'artist', title: S.artists[i].name, sub: TB.index ? (S.artists[i].count === 1 ? LZ.t('lib.albumOne') : LZ.t('lib.albumCount', LZ.num(S.artists[i].count))) : LZ.t('search.artist'), name: S.artists[i].name });
+            items.push({ kind: 'artist', icon: 'artist', title: S.artists[i].name, sub: TB.index ? LZ.tn('lib.albumCount', S.artists[i].count) : LZ.t('search.artist'), name: S.artists[i].name });
         }
     }
     if ((f === 'all' || f === 'genres') && S.genres.length) {
         n = Math.min(S.genres.length, limit(2));
         items.push({ label: head(LZ.t('nav.genres'), n, S.genres.total || S.genres.length, false) });
         for (i = 0; i < n; i++) {
-            items.push({ kind: 'genre', icon: 'tag', title: S.genres[i].name, sub: TB.index ? (S.genres[i].count === 1 ? LZ.t('lib.albumOne') : LZ.t('lib.albumCount', LZ.num(S.genres[i].count))) : LZ.t('search.genre'), name: S.genres[i].name });
+            items.push({ kind: 'genre', icon: 'tag', title: S.genres[i].name, sub: TB.index ? LZ.tn('lib.albumCount', S.genres[i].count) : LZ.t('search.genre'), name: S.genres[i].name });
         }
     }
     if (f === 'all' && text) {
@@ -516,7 +517,7 @@ TB.queue = function (row) {
         try {
             list = fb.GetLibraryItems(TB.albumQuery(row.data));
             list.SortByFormat(LZ.VIEWS.albums.sort, 1);
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'topbar#3'); }
     }
     if (!list) return false;
     LZ.Queue.add(list);
@@ -785,11 +786,11 @@ TB.minimise = function () {
 TB.windowButton = function (gr, id, kind, x, y, bs, action, tip) {
     var c = LZ.c, s = LZ.s, hov = TB.hit.hover === id;
     if (hov) LZ.rrect(gr, x, y, bs, bs, s(7), kind === 'close' ? c.red : c.hover, null);
-    LZ.icon(gr, kind === 'close' ? LZ.I.close : LZ.I.minus, 12, hov ? (kind === 'close' ? LZ.hex('#ffffff') : c.strong) : c.muted, x, y, bs, bs);
+    LZ.icon(gr, kind === 'close' ? LZ.I.close : LZ.I.minus, 12, hov ? (kind === 'close' ? c.white : c.strong) : c.muted, x, y, bs, bs);
     TB.hit.add(id, x, y, bs, bs, { click: action, tip: tip });
 };
 
-function on_paint(gr) {
+TB.paint = function (gr) {
     var c = LZ.c, s = LZ.s, w = TB.w, h = TB.search ? TB.BAR_H : TB.h, hover = TB.hit.hover;
     TB.hit.reset();
     gr.Clear(c.bg);
@@ -863,6 +864,10 @@ function on_paint(gr) {
     // these are the numbers for the "caption area" in UI Wizard (see TB.frameHelp)
     TB.drag = [s(54), 0, Math.max(0, searchX - s(66)), h];
     if (TB.search) TB.paintSearch(gr);
+};
+function on_paint(gr) {
+    TB.paint(gr);
+    LZ.Kbd.ring(gr, TB.hit);        // the keyboard cursor, over everything
 }
 
 function on_mouse_move(x, y) {

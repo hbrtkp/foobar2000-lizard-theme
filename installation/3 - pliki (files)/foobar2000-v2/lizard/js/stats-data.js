@@ -23,11 +23,12 @@ var SD = {
     reloadWanted: false
 };
 
-SD.LIB_PATTERN = [
+SD.LIB_FIELDS = [
     '%artist%', '%title%', '%album%', '$if2(%album artist%,%artist%)', '$meta(genre,0)', '%date%',
     '%codec%', '%__bitspersample%', '%samplerate%', '%length_seconds%', '%filesize%', '%__encoding%',
     '$if(%replaygain_track_gain%,1,0)', '%added%', '$if(%tracknumber%,1,0)', LZ.Release.typePattern()
-].join('\t');
+];
+SD.LIB_PATTERN = SD.LIB_FIELDS.join('\t');
 // minutes that split the tracks into groups by length
 SD.LENGTH_STEPS = [2, 3, 4, 5, 7, 10];
 
@@ -123,7 +124,7 @@ SD.startScan = function () {
         artists: LZ.dict(), albums: LZ.dict(), dupes: LZ.dict(),
         artistNames: LZ.dict(), types: LZ.dict(), lengths: [0, 0, 0, 0, 0, 0, 0], longest: { secs: 0, title: '', artist: '' }
     };
-    var lengthLines = [], seen = LZ.dict();
+    var lengthLines = [], seen = LZ.dict(), yearMax = new Date().getFullYear() + 1;
     SD.scan = { running: true, done: 0, total: rest.Count, error: '' };
     LZ.emit('data');
 
@@ -135,9 +136,16 @@ SD.startScan = function () {
             rest.Dispose();
             rest = next;
             var rows = tf.EvalWithMetadbs(part).toArray();
-            part.Dispose();
             for (var i = 0; i < rows.length; i++) {
                 var p = rows[i].split('\t');
+                // a tag that itself holds a tab shifts every field after it (the year lands among the formats):
+                // such a track is read again, field by field
+                if (p.length > SD.LIB_FIELDS.length) {
+                    var odd = part.GetItem(i);
+                    p = [];
+                    for (var f = 0; f < SD.LIB_FIELDS.length; f++) p.push(LZ.tf(SD.LIB_FIELDS[f]).EvalWithMetadb(odd).replace(/[\t\r\n]+/g, ' '));
+                    odd.Dispose();
+                }
                 var len = parseFloat(p[9]) || 0;
                 a.tracks++;
                 a.size += parseFloat(p[10]) || 0;
@@ -151,9 +159,10 @@ SD.startScan = function () {
                 SD.inc(a.rates, sr ? String(Math.round(sr / 100) / 10) : '?');
                 if (p[4]) SD.inc(a.genres, p[4]);
                 else a.missing.genre++;
+                // a year that cannot be right (a typing slip like 2104) is a date all the same, but it is no decade of music
                 var y = parseInt(p[5].substr(0, 4), 10);
-                if (y > 1000) SD.inc(a.decades, String(Math.floor(y / 10) * 10));
-                else a.missing.date++;
+                if (y >= 1880 && y <= yearMax) SD.inc(a.decades, String(Math.floor(y / 10) * 10));
+                else if (!(y > 1000)) a.missing.date++;
                 if (p[12] !== '1') a.missing.rg++;
                 if (p[14] !== '1') a.missing.trackno++;
                 if (!p[2]) a.missing.album++;
@@ -167,7 +176,7 @@ SD.startScan = function () {
                 if (len > a.longest.secs) a.longest = { secs: len, title: p[1], artist: p[0] };
                 a.albums[LZ.lower(p[3]) + '|' + LZ.lower(p[2])] = 1;
                 SD.inc(a.dupes, art + '|' + LZ.lower(p[1]) + '|' + Math.round(len / 3));
-                if (p[13] && p[13] !== '?') {
+                if (/^\d{4}-\d\d/.test(p[13])) {
                     SD.inc(a.added, p[13].substr(0, 7));
                     if (p[13] >= recentFrom) a.recent++;
                 }
@@ -178,6 +187,7 @@ SD.startScan = function () {
                 }
             }
             SD.scan.done += rows.length;
+            part.Dispose();
         }
         LZ.emit('data');
         if (rest.Count > 0) {
@@ -286,7 +296,7 @@ SD.loadHistory = function (done) {
         if (events.length) {
             events.sort(byTs);
             SD.source = 'lastfm';
-            SD.events = events;
+            SD.events = SD.withLocal(events, local);
             SD.loadLengths();
         } else {
             SD.source = local.length ? 'local' : 'none';
@@ -325,6 +335,31 @@ SD.loadHistory = function (done) {
     window.SetTimeout(step, 1);
 };
 
+// An imported history (Last.fm, ListenBrainz, a file) and the plays made here are one history: a play
+// that is in both - scrobbled and logged - counts once. The two clocks need not agree (a scrobble carries
+// the moment the track began, give or take), so the same artist and title within the length of the track
+// (at least two minutes) are the same play.
+SD.withLocal = function (events, local) {
+    var seen = LZ.dict(), out = events.slice(), i, j, k, list, dup, added = 0;
+    for (i = 0; i < events.length; i++) {
+        k = LZ.lower(events[i].a) + '\u0001' + LZ.lower(events[i].t);
+        (seen[k] || (seen[k] = [])).push(events[i].ts);
+    }
+    for (i = 0; i < local.length; i++) {
+        var e = local[i];
+        if (e.skip) continue;
+        k = LZ.lower(e.a) + '\u0001' + LZ.lower(e.t);
+        list = seen[k] || (seen[k] = []);
+        var near = Math.max(120, e.full || 0);
+        for (dup = false, j = 0; j < list.length && !dup; j++) dup = Math.abs(list[j] - e.ts) <= near;
+        if (dup) continue;
+        list.push(e.ts);
+        out.push(e);
+        added++;
+    }
+    if (added) out.sort(function (x, y) { return x.ts - y.ts; });
+    return out;
+};
 // A play or skip the player bar has just written to the log: add it without
 // reading the files again.
 SD.addLocal = function (line) {
@@ -335,9 +370,10 @@ SD.addLocal = function (line) {
     var e = SD.parseLocal(String(line).split('\t'));
     if (!e.ts) return;
     SD.local.push(e);
-    if (SD.source !== 'lastfm' && !e.skip) {
+    if (!e.skip) {
+        // (a play of this moment is the newest of all; with an imported history it stays "imported, and what was played here")
         SD.events.push(e);
-        SD.source = 'local';
+        if (SD.source !== 'lastfm') SD.source = 'local';
         SD.all = null;
     }
     SD.models = {};
@@ -702,6 +738,9 @@ SD.Imp = {
             if (mon === undefined) return 0;
             return Math.floor(Date.UTC(+m[3], mon, +m[1], +m[4], +m[5], +(m[6] || 0)) / 1000);
         }
+        // "07.12.2026 16:20" (day first, as a spreadsheet in Europe writes it)
+        m = /^(\d{1,2})\.(\d{1,2})\.(\d{4}),? +(\d{1,2}):(\d\d)(?::(\d\d))?$/.exec(v);
+        if (m && +m[2] >= 1 && +m[2] <= 12) return Math.floor(Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)) / 1000);
         m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?(?:\.\d+)? ?(Z|UTC|[+-]\d\d:?\d\d)?$/.exec(v);
         if (m) {
             var t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) / 1000, z = m[7];
@@ -856,10 +895,7 @@ SD.Imp = {
                 self.msg = LZ.t('imp.done', LZ.num(r.added), LZ.num(r.dup), LZ.num(bad), files.length);
                 if (unknown.length) self.error = LZ.t('imp.unknown', unknown.join(', '));
                 LZ.writeJSON(LZ.dataDir + 'import-last.json', { ts: utils.Now(), msg: self.msg });
-                if (r.added) {
-                    SD.loadHistory();
-                    LZ.notify('history');
-                }
+                if (r.added) SD.loadHistory();
                 LZ.emit('data');
             });
         };
@@ -869,11 +905,16 @@ SD.Imp = {
             lines = null;
             jsonl = false;
             if (!head) return;
+            // (bytes that are no UTF-8 come back as the replacement character: names would be kept wrong for good)
+            if (text.indexOf('\uFFFD') >= 0) {
+                unknown.push(name + ' (UTF-8?)');
+                return;
+            }
             if (head.charAt(0) === '[' || head.charAt(0) === '{') {
                 var doc = null;
                 try {
                     doc = JSON.parse(text);
-                } catch (e) {}
+                } catch (e) { LZ.oops(e, 'stats-data#1'); }
                 if (doc !== null) {
                     var found = [];
                     self.walk(doc, found);
@@ -921,7 +962,7 @@ SD.Imp = {
                         var o = null;
                         try {
                             o = JSON.parse(line);
-                        } catch (e) {}
+                        } catch (e) { LZ.oops(e, 'stats-data#2'); }
                         if (o && typeof o === 'object') {
                             var got = [];
                             self.walk(o, got);
@@ -943,6 +984,21 @@ SD.Imp = {
     }
 };
 
+// A request that gets no answer at all (JScript Panel 3 never calls back) would leave an import "running"
+// until foobar2000 is started again: after a minute it is taken as failed, which tries again and then gives up.
+SD.WAIT = 60000;
+SD.watch = function (src) {
+    var task = src.task;
+    if (src.guard) window.ClearTimeout(src.guard);
+    src.guard = window.SetTimeout(function () {
+        src.guard = 0;
+        if (src.busy && src.task === task) src.response(task, false, '', 0);
+    }, SD.WAIT);
+};
+SD.unwatch = function (src) {
+    if (src.guard) window.ClearTimeout(src.guard);
+    src.guard = 0;
+};
 // ---------------------------------------------------------------- ListenBrainz
 
 // The listens of a ListenBrainz user are public: a user name is all it takes, no key.
@@ -989,6 +1045,9 @@ SD.LB = {
         }
         var st = this.state;
         if (!st.job) {
+            // another user name: what the name before brought is replaced, not mixed with the new listens
+            if (st.user && st.user !== LZ.cfg.listenbrainz.user) full = true;
+            st.user = LZ.cfg.listenbrainz.user;
             st.job = { full: !!full, maxTs: utils.Now() + 60, stopAt: full ? 0 : st.lastTs, page: 1, got: 0 };
             utils.RemoveFolderRecursive(this.tmpDir);
             utils.CreateFolder(LZ.dataDir + 'lastfm\\');
@@ -1005,6 +1064,7 @@ SD.LB = {
         var j = this.state.job;
         this.task = utils.HTTPRequestAsync(window.ID, 0, 'https://api.listenbrainz.org/1/user/' + encodeURIComponent(LZ.cfg.listenbrainz.user) +
             '/listens?count=1000&max_ts=' + j.maxTs, 'lizard-foobar2000/' + LZ.VERSION);
+        SD.watch(this);
     },
     fail: function (msg, definite) {
         this.busy = false;
@@ -1016,10 +1076,11 @@ SD.LB = {
     },
     response: function (task, success, text, status) {
         if (task !== this.task || !this.busy) return;
+        SD.unwatch(this);
         var self = this, data = null;
         try {
             data = JSON.parse(text);
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'stats-data#3'); }
         var list = data && data.payload && data.payload.listens;
         if (!success || !(list instanceof Array)) {
             // "no such user" is an answer; anything else (no connection, too many requests) is tried again
@@ -1073,7 +1134,6 @@ SD.LB = {
             SD.Hist.account(r);
             self.busy = false;
             SD.loadHistory();
-            LZ.notify('history');
         });
     }
 };
@@ -1136,6 +1196,9 @@ SD.LFM = {
         }
         var st = this.state;
         if (!st.job) {
+            // another user name: what the name before brought is replaced, not mixed with the new scrobbles
+            if (st.user && st.user !== LZ.cfg.lastfm.user) full = true;
+            st.user = LZ.cfg.lastfm.user;
             st.job = { full: !!full, from: full ? 0 : st.lastUts + 1, to: utils.Now(), page: 1, pages: 0, got: 0 };
             utils.RemoveFolderRecursive(this.importDir);
             utils.CreateFolder(this.importDir);
@@ -1156,6 +1219,7 @@ SD.LFM = {
     },
     request: function () {
         this.task = utils.HTTPRequestAsync(window.ID, 0, this.url(), 'lizard-foobar2000/' + LZ.VERSION);
+        SD.watch(this);
     },
     fail: function (msg, code) {
         this.busy = false;
@@ -1169,10 +1233,11 @@ SD.LFM = {
     },
     response: function (task, success, text, status) {
         if (task !== this.task) return;
+        SD.unwatch(this);
         var self = this, data = null;
         try {
             data = JSON.parse(text);
-        } catch (e) {}
+        } catch (e) { LZ.oops(e, 'stats-data#4'); }
         if (!success || !data || data.error) {
             var api = data && data.error ? parseInt(data.error, 10) || 0 : 0;
             // Last.fm's own answer decides: 29 = rate limit, 8/11/16 = temporary. Without one
@@ -1225,7 +1290,6 @@ SD.LFM = {
             SD.Hist.account(r);
             self.busy = false;
             SD.loadHistory();
-            LZ.notify('history');
         });
     }
 };

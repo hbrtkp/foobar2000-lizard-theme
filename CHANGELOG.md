@@ -8,6 +8,57 @@ All notable changes to lizard are written down here. Versions follow MAJOR.MINOR
 
 Each entry says whether the layout has to be imported again.
 
+## 1.1.4 – 2026-12-24
+
+Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).
+
+This version carries the repairs that came out of an audit of the whole theme, the fix of a reported bug (the genre label in the Now playing panel), and the repair of what screenshots taken in foobar2000 with a library of 216,000 tracks showed.
+
+### Changed
+
+- **One rule for a play.** The Plays counter and History have always counted a track that was heard to its end; the log the statistics are made of counted from the half of the track on, so the same track could have two numbers. The log now goes by the same rule: a play is a track heard to its end. A skip is a track replaced by another one before its half (or before four minutes); what lies in between is neither. What was logged until now stays as it is, and listens imported from Last.fm or ListenBrainz keep the rule of where they come from.
+- **An imported history and what is played in foobar2000 are one history.** Once a history had been imported (Last.fm, ListenBrainz, a file), the statistics showed the imported listens only – whatever was played in foobar2000 afterwards was logged but not counted, unless it came back through a sync. Both are counted now; a play that is in both (scrobbled and logged) counts once.
+- **Library health shows the numbers of albums and artists the sidebar shows.** The library browser counts an album as a folder and an artist as the artist of an album; the scan of the statistics counts by the tags of the tracks. One name showed two numbers. When the browser has counted the library, its numbers are used in both places.
+- **Names are put in order by their plain letters.** In Artists, Genres and Labels, and in the orders "by artist" and "by title" of the Sort button, a name that begins with a Polish, Czech or French letter stood after Z. It now stands with its plain letter (Ł with L, Ś with S, É with E). The filter of the library and of the playlist picker finds such names by their plain letters too, as the search always did.
+- **A narrow window: the panels at the sides make room by themselves.** The sidebar and the right panel keep their width, so in a narrow window – or at a Windows scale of 150 % or 200 % – the middle was left with too little for the page: buttons of the album page ended up outside the panel. Now the right panel folds to its strip when the middle has less than it needs, then the sidebar becomes its rail of icons; they come back, the sidebar first, when there is room again. The settings are not touched, and a panel that is asked for by name (Now playing, Queue, History, Loved, the arrow of the strip) is shown all the same. With both panels open the library needs about 1024 points of width; about 480 points is the least that is of use.
+- **The keyboard reaches what the mouse reaches.** Tab and Shift+Tab move a frame over what can be clicked in a panel, Enter clicks it, Esc takes the frame away. The keys a panel had before work as before.
+- **Text is easier to read.** Track numbers, the counters next to playlists, the hint of the filter and a few other texts were drawn in a colour meant for scrollbars (a contrast of about 2 : 1). Every colour text is written in now keeps 4.5 : 1 against its background, in the dark palette and in all five light ones, "contrast" included; the labels in the light palettes and the headings of the cards were adjusted for that.
+- **The settings menu says where the fetching of pictures stands.** "Pictures from the internet" lists how many names have a picture, how many have none anywhere and how many are tried again, a break that is on and what went wrong last. Until now this was written to the console only.
+- **A backup carries no keys of accounts.** The API key of Last.fm and the token of Discogs are left out of the backup file; restoring keeps the ones that are set.
+- **Clear asks before it empties a queue of several tracks.**
+- **Sleep timer: the time you type may be hours.** "1h", "1,5 h", "1h30" and "1:30" are understood next to minutes; what is no time says so instead of being passed over ("1h" used to set one minute).
+- **The pictures in README, the guide and the brochure are screenshots of this version in foobar2000** (they were illustrations with a sample collection, drawn for 1.0.0). Labels, Genres, Recently added and Artists in dark mode are new among them; the picture of the search is still the illustration.
+
+### Fixed
+
+- **Now playing panel: a long genre ran past the edge of the panel.** A genre tag that holds several names in one value ("Hip-Hop, Pop Rap, Contemporary R&B"), or simply a long name, had its label drawn as wide as the text – over the frame of the panel and out of it. The label now keeps to the width of the panel: the name is cut short with dots, the count of further genres ("+2") stays in view, and the tip shows the whole tag. The label with the kind of file ("MP3 CBR 320 kbps") keeps to the panel in the same way when the panel is made very narrow.
+- **A settings file that could not be read cost every setting.** A `config.json` that was cut short (a write that did not finish, an edit by hand that went wrong) was replaced by the defaults without a word. The damaged file is now kept as `config.damaged.json`, and the settings of the last good copy (`config.bak.json`) are used.
+- **Esc with the list of the Sort button open** left the page of the artist instead of closing the list; in Albums it did nothing.
+- **Backspace held down to empty the filter** went on to leave the view when the last letter was gone.
+- **Backspace after an emoji** took away half of it.
+- **About lizard in a low panel** (a small window, a large scale of Windows): the addresses at the bottom were cut off. The text that is only read now gives way, so the three addresses always fit.
+- **An import that got no answer at all** stayed "running" until foobar2000 was started again. After a minute without an answer it is tried again like any other failure, and then ends with a message.
+- **Another user name for Last.fm or ListenBrainz** added the new listens to those of the name before. The history of the name before is now replaced.
+- **History from a file:** a date written day first with dots ("07.12.2026 16:20") is read; a file that is not UTF-8 is named instead of being imported with broken names.
+- **The search did not find a name of one character** (an artist "M", an album "X"). One character now finds what is called exactly that.
+- **The log of the track change notification grew with every track.** It holds the last start only now.
+- **Volume:** a key changed it by 5 % of the slider, a notch of the wheel by 4 %. Both are 5 %.
+- **History in the right panel** wrote its dates day first in every language, and listening times read "h" and "m" in Polish as well. Both follow the language file.
+- **Statistics, the Last.fm tab:** a problem and a running import were told apart by the colour of a dot alone. A problem is a full dot, a running import a ring.
+- **Playlist tabs:** "Close tab" on the only tab did nothing; it is greyed there.
+- **Playlist footer:** in a narrow footer the text of the playlist and the text of the selection could run into each other.
+- **One of something is written as one.** "1 albums", "1 tracks" and "1 plays" in Artists, Labels, Genres, the heading of a playlist, Most played, the search and the statistics read "1 album", "1 track", "1 play".
+- **Statistics: the numbers at the axis of a chart were cut short** ("216,..." for 216,060) as soon as they had more than five characters. The axis takes the room its longest number needs.
+- **Library health: a tag that holds a tab** (it happens in badly written files) shifted everything read for that track, so a year stood among the formats and "Added per month" had a bar named "/". Such a track is now read field by field, as the library browser already did; Now playing does the same. Press "Scan library now" once to have the page counted again.
+- **Library health, Decades:** a year that cannot be right (2104) made a decade of its own after the 2020s.
+- **Statistics, Sources: "Last sync" told its date twice** once the sync was older than a day and a half.
+- **Year in review:** the range under the heading began "1 Jan" in English next to "Dec 24, 2026"; it follows the order of the language now. The count next to a top track has room for more than three digits.
+- **Info tab:** the release type "EP" was written "Ep".
+- **Library, a playlist: the shadow of a row being dragged** was cut off by a few pixels at the right edge of the list.
+- **Pictures** are fetched from https addresses only, whatever the answer of a server says.
+- **Keyboard shortcuts...** in the settings lists the keys of a playlist in the library (Delete, Ctrl+A, Ctrl+Z, Esc), which were missing.
+- For a bug report: `"debug": true` in `config.json` writes the failures the theme passes over (a file that is not there, an answer that is no JSON) to the console.
+
 ## 1.1.3 – 2026-12-17
 
 Layout: no need to import it again. Copy the new `lizard` folder over the old one (`lizard\data` stays).
